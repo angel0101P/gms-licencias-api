@@ -1,0 +1,15 @@
+# Entorno y credenciales
+.env
+
+# Binarios compilados
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+bin/
+
+# IDEs
+.idea/
+.vscode/
+*.swp
