@@ -46,13 +46,31 @@ func ConnectDB() {
 
 // runMigrations ejecuta migraciones idempotentes necesarias al arrancar la API
 func runMigrations() {
-	migrationQuery := `
+	licenciasMigration := `
 		ALTER TABLE licencias
 		  ADD COLUMN IF NOT EXISTS fecha_inicio_pro TIMESTAMP WITH TIME ZONE,
 		  ADD COLUMN IF NOT EXISTS fecha_vencimiento TIMESTAMP WITH TIME ZONE;
 	`
-	if _, err := DB.Exec(migrationQuery); err != nil {
+	if _, err := DB.Exec(licenciasMigration); err != nil {
 		log.Printf("⚠️ AVISO: Error al ejecutar migración automática en licencias: %v", err)
+	}
+
+	pagosMigration := `
+		CREATE TABLE IF NOT EXISTS pagos (
+			id BIGSERIAL PRIMARY KEY,
+			usuario_id UUID NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+			metodo_pago VARCHAR(50) NOT NULL,
+			duracion VARCHAR(20) NOT NULL CHECK (duracion IN ('1_mes', '1_anio')),
+			monto_usd NUMERIC(10, 2) NOT NULL,
+			referencia VARCHAR(120) NOT NULL,
+			datos_emisor TEXT NOT NULL DEFAULT '',
+			estado VARCHAR(20) NOT NULL DEFAULT 'PENDIENTE' CHECK (estado IN ('PENDIENTE', 'APROBADO', 'RECHAZADO')),
+			creado_en TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+			actualizado_en TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+		);
+	`
+	if _, err := DB.Exec(pagosMigration); err != nil {
+		log.Printf("⚠️ AVISO: Error al ejecutar migración automática en pagos: %v", err)
 	}
 }
 

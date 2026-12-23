@@ -2,7 +2,9 @@ package controllers
 
 import (
 	"database/sql"
+	"errors"
 	"log"
+	"strconv"
 	"strings"
 	"time"
 
@@ -12,6 +14,34 @@ import (
 	"github.com/lib/pq"
 	"golang.org/x/crypto/bcrypt"
 )
+
+var (
+	// ErrDuracionInvalida se retorna cuando la duración no es "1_mes" ni "1_anio"
+	ErrDuracionInvalida = errors.New("duracion inválida; valores permitidos: 1_mes, 1_anio")
+	// ErrLicenciaNoEncontrada se retorna cuando el usuario no tiene una licencia registrada
+	ErrLicenciaNoEncontrada = errors.New("licencia no encontrada para este usuario")
+)
+
+// AdminPagoItem representa un pago con datos del gimnasio para el panel de administración
+type AdminPagoItem struct {
+	ID             int64   `json:"id"`
+	UsuarioID      string  `json:"usuario_id"`
+	NombreGimnasio string  `json:"nombre_gimnasio"`
+	Email          string  `json:"email"`
+	MetodoPago     string  `json:"metodo_pago"`
+	Duracion       string  `json:"duracion"`
+	MontoUSD       float64 `json:"monto_usd"`
+	Referencia     string  `json:"referencia"`
+	DatosEmisor    string  `json:"datos_emisor"`
+	Estado         string  `json:"estado"`
+	CreadoEn       string  `json:"creado_en"`
+	ActualizadoEn  *string `json:"actualizado_en"`
+}
+
+// UpdatePagoRequest representa la acción del administrador sobre un pago pendiente
+type UpdatePagoRequest struct {
+	Accion string `json:"accion"`
+}
 
 // AdminUsuarioItem representa un usuario junto con su licencia más reciente para el panel admin
 type AdminUsuarioItem struct {
@@ -46,6 +76,98 @@ func isValidTipoPlan(plan string) bool {
 
 func isValidEstadoLicencia(estado string) bool {
 	return estado == "ACTIVA" || estado == "VENCIDA" || estado == "SUSPENDIDA"
+}
+
+// ExtenderLicenciaProTx activa o extiende la licencia PRO más reciente de un usuario dentro de una transacción SQL.
+// "1_mes" = +30 días, "1_anio" = +365 días.
+// Si ya estaba en PRO ACTIVA con fecha futura, acumula días sobre su fecha_vencimiento actual conservando fecha_inicio_pro.
+// En cualquier otro caso (FREE, VENCIDA, SUSPENDIDA o sin fecha), inicia desde NOW().
+func ExtenderLicenciaProTx(tx *sql.Tx, usuarioID string, duracion string) (*LicenciaResponse, error) {
+	duracion = strings.ToLower(strings.TrimSpace(duracion))
+	var dias int
+	switch duracion {
+	case "1_mes":
+		dias = 30
+	case "1_anio":
+		dias = 365
+	default:
+		return nil, ErrDuracionInvalida
+	}
+
+	var (
+		licenciaID int64
+		curPlan    string
+		curEstado  string
+		curInicio  sql.NullTime
+		curVenc    sql.NullTime
+	)
+
+	err := tx.QueryRow(`
+		SELECT id, COALESCE(tipo_plan, 'FREE'), COALESCE(estado, 'ACTIVA'), fecha_inicio_pro, fecha_vencimiento
+		FROM licencias
+		WHERE usuario_id = $1
+		ORDER BY id DESC
+		LIMIT 1
+		FOR UPDATE;
+	`, usuarioID).Scan(&licenciaID, &curPlan, &curEstado, &curInicio, &curVenc)
+
+	if err == sql.ErrNoRows {
+		return nil, ErrLicenciaNoEncontrada
+	} else if err != nil {
+		if pqErr, ok := err.(*pq.Error); ok && pqErr.Code == "22P02" {
+			return nil, ErrLicenciaNoEncontrada
+		}
+		return nil, err
+	}
+
+	now := time.Now().UTC()
+	var (
+		newInicio sql.NullTime
+		newVenc   sql.NullTime
+	)
+
+	if curPlan == "PRO" && curEstado == "ACTIVA" && curVenc.Valid && curVenc.Time.UTC().After(now) {
+		newVenc = sql.NullTime{Time: curVenc.Time.UTC().AddDate(0, 0, dias), Valid: true}
+		if curInicio.Valid {
+			newInicio = curInicio
+		} else {
+			newInicio = sql.NullTime{Time: now, Valid: true}
+		}
+	} else {
+		newInicio = sql.NullTime{Time: now, Valid: true}
+		newVenc = sql.NullTime{Time: now.AddDate(0, 0, dias), Valid: true}
+	}
+
+	var (
+		resp        LicenciaResponse
+		savedInicio sql.NullTime
+		savedVenc   sql.NullTime
+	)
+
+	err = tx.QueryRow(`
+		UPDATE licencias
+		SET tipo_plan = 'PRO',
+		    estado = 'ACTIVA',
+		    fecha_inicio_pro = $1,
+		    fecha_vencimiento = $2,
+		    actualizado_en = NOW()
+		WHERE id = $3
+		RETURNING usuario_id::text, tipo_plan, estado, fecha_inicio_pro, fecha_vencimiento;
+	`, newInicio, newVenc, licenciaID).Scan(
+		&resp.UsuarioID,
+		&resp.TipoPlan,
+		&resp.EstadoLicencia,
+		&savedInicio,
+		&savedVenc,
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	resp.FechaInicioPro = formatNullTime(savedInicio)
+	resp.FechaVencimiento = formatNullTime(savedVenc)
+
+	return &resp, nil
 }
 
 // AdminListUsuarios lista todos los usuarios con su licencia más reciente, ordenados por más recientes primero
@@ -174,13 +296,70 @@ func AdminUpdateLicencia(c *fiber.Ctx) error {
 	req.Estado = strings.ToUpper(strings.TrimSpace(req.Estado))
 	req.Duracion = strings.ToLower(strings.TrimSpace(req.Duracion))
 
+	// Si se envía duración ("1_mes" o "1_anio"), delegar en la función reutilizable dentro de una transacción
+	if req.Duracion != "" {
+		tx, err := database.DB.Begin()
+		if err != nil {
+			log.Printf("❌ Error al iniciar transacción en AdminUpdateLicencia: %v", err)
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+				"error": "Error interno del servidor",
+			})
+		}
+		defer tx.Rollback()
+
+		resp, err := ExtenderLicenciaProTx(tx, usuarioIDParam, req.Duracion)
+		if err != nil {
+			if errors.Is(err, ErrDuracionInvalida) {
+				return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+					"error": err.Error(),
+				})
+			}
+			if errors.Is(err, ErrLicenciaNoEncontrada) {
+				return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+					"error": "Licencia no encontrada para este usuario",
+				})
+			}
+			log.Printf("❌ Error al extender licencia PRO en AdminUpdateLicencia: %v", err)
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+				"error": "Error interno del servidor",
+			})
+		}
+
+		if err := tx.Commit(); err != nil {
+			log.Printf("❌ Error al confirmar transacción en AdminUpdateLicencia: %v", err)
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+				"error": "Error interno del servidor",
+			})
+		}
+
+		return c.Status(fiber.StatusOK).JSON(resp)
+	}
+
+	if req.TipoPlan == "" && req.Estado == "" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Debes especificar al menos tipo_plan, estado o duracion",
+		})
+	}
+
+	if req.TipoPlan != "" && !isValidTipoPlan(req.TipoPlan) {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "tipo_plan inválido; valores permitidos: FREE, PRO",
+		})
+	}
+
+	if req.Estado != "" && !isValidEstadoLicencia(req.Estado) {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "estado inválido; valores permitidos: ACTIVA, VENCIDA, SUSPENDIDA",
+		})
+	}
+
 	// Obtener la licencia más reciente actual del usuario
 	var (
-		licenciaID    int64
-		curPlan       string
-		curEstado     string
-		curInicio     sql.NullTime
-		curVenc       sql.NullTime
+		licenciaID int64
+		curPlan    string
+		curEstado  string
+		curInicio  sql.NullTime
+		curVenc    sql.NullTime
 	)
 
 	err := database.DB.QueryRow(`
@@ -212,67 +391,20 @@ func AdminUpdateLicencia(c *fiber.Ctx) error {
 	newInicio := curInicio
 	newVenc := curVenc
 
-	if req.Duracion != "" {
-		var dias int
-		switch req.Duracion {
-		case "1_mes":
-			dias = 30
-		case "1_anio":
-			dias = 365
-		default:
-			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-				"error": "duracion inválida; valores permitidos: 1_mes, 1_anio",
-			})
-		}
-
-		now := time.Now().UTC()
-		newPlan = "PRO"
+	if req.TipoPlan == "FREE" {
+		// Al cambiar a FREE, se limpian las fechas PRO y el estado pasa a ACTIVA
+		newPlan = "FREE"
 		newEstado = "ACTIVA"
-
-		// Regla de acumulación: si ya era PRO ACTIVA con fecha futura, suma días sobre la fecha actual de vencimiento
-		if curPlan == "PRO" && curEstado == "ACTIVA" && curVenc.Valid && curVenc.Time.UTC().After(now) {
-			newVenc = sql.NullTime{Time: curVenc.Time.UTC().AddDate(0, 0, dias), Valid: true}
-			if !curInicio.Valid {
-				newInicio = sql.NullTime{Time: now, Valid: true}
-			}
-		} else {
-			newInicio = sql.NullTime{Time: now, Valid: true}
-			newVenc = sql.NullTime{Time: now.AddDate(0, 0, dias), Valid: true}
-		}
+		newInicio = sql.NullTime{Valid: false}
+		newVenc = sql.NullTime{Valid: false}
 	} else {
-		if req.TipoPlan == "" && req.Estado == "" {
-			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-				"error": "Debes especificar al menos tipo_plan, estado o duracion",
-			})
+		if req.TipoPlan != "" {
+			newPlan = req.TipoPlan
 		}
-
-		if req.TipoPlan != "" && !isValidTipoPlan(req.TipoPlan) {
-			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-				"error": "tipo_plan inválido; valores permitidos: FREE, PRO",
-			})
+		if req.Estado != "" {
+			newEstado = req.Estado
 		}
-
-		if req.Estado != "" && !isValidEstadoLicencia(req.Estado) {
-			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-				"error": "estado inválido; valores permitidos: ACTIVA, VENCIDA, SUSPENDIDA",
-			})
-		}
-
-		if req.TipoPlan == "FREE" {
-			// Al cambiar a FREE, se limpian las fechas PRO y el estado pasa a ACTIVA
-			newPlan = "FREE"
-			newEstado = "ACTIVA"
-			newInicio = sql.NullTime{Valid: false}
-			newVenc = sql.NullTime{Valid: false}
-		} else {
-			if req.TipoPlan != "" {
-				newPlan = req.TipoPlan
-			}
-			if req.Estado != "" {
-				newEstado = req.Estado
-			}
-			// Si cambia a SUSPENDIDA o VENCIDA, se conservan las fechas actuales intactas
-		}
+		// Si cambia a SUSPENDIDA o VENCIDA, se conservan las fechas actuales intactas
 	}
 
 	var (
@@ -436,5 +568,208 @@ func AdminCreateUsuario(c *fiber.Ctx) error {
 		EstadoLicencia:   req.Estado,
 		FechaInicioPro:   nil,
 		FechaVencimiento: nil,
+	})
+}
+
+// AdminListPagos lista todos los pagos con datos del gimnasio, mostrando PENDIENTE primero y luego por creado_en DESC
+// Endpoint: GET /api/v1/admin/pagos
+func AdminListPagos(c *fiber.Ctx) error {
+	query := `
+		SELECT
+			p.id,
+			p.usuario_id::text,
+			COALESCE(u.nombre_gimnasio, ''),
+			u.email,
+			p.metodo_pago,
+			p.duracion,
+			p.monto_usd,
+			p.referencia,
+			COALESCE(p.datos_emisor, ''),
+			p.estado,
+			p.creado_en,
+			p.actualizado_en
+		FROM pagos p
+		INNER JOIN usuarios u ON u.id = p.usuario_id
+		ORDER BY CASE WHEN p.estado = 'PENDIENTE' THEN 0 ELSE 1 END, p.creado_en DESC, p.id DESC;
+	`
+
+	rows, err := database.DB.Query(query)
+	if err != nil {
+		log.Printf("❌ Error al listar pagos en AdminListPagos: %v", err)
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Error interno del servidor",
+		})
+	}
+	defer rows.Close()
+
+	pagos := make([]AdminPagoItem, 0)
+	for rows.Next() {
+		var (
+			item          AdminPagoItem
+			creadoEn      time.Time
+			actualizadoEn sql.NullTime
+		)
+		if err := rows.Scan(
+			&item.ID,
+			&item.UsuarioID,
+			&item.NombreGimnasio,
+			&item.Email,
+			&item.MetodoPago,
+			&item.Duracion,
+			&item.MontoUSD,
+			&item.Referencia,
+			&item.DatosEmisor,
+			&item.Estado,
+			&creadoEn,
+			&actualizadoEn,
+		); err != nil {
+			log.Printf("❌ Error al escanear pago en AdminListPagos: %v", err)
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+				"error": "Error interno del servidor",
+			})
+		}
+		item.CreadoEn = creadoEn.UTC().Format(time.RFC3339)
+		item.ActualizadoEn = formatNullTime(actualizadoEn)
+		pagos = append(pagos, item)
+	}
+
+	if err := rows.Err(); err != nil {
+		log.Printf("❌ Error al iterar filas en AdminListPagos: %v", err)
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Error interno del servidor",
+		})
+	}
+
+	return c.Status(fiber.StatusOK).JSON(pagos)
+}
+
+// AdminUpdatePago aprueba o rechaza un pago pendiente. Al aprobar, extiende/activa la licencia PRO en la misma transacción.
+// Endpoint: PATCH /api/v1/admin/pagos/:id
+func AdminUpdatePago(c *fiber.Ctx) error {
+	pagoID, err := strconv.ParseInt(strings.TrimSpace(c.Params("id")), 10, 64)
+	if err != nil || pagoID <= 0 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "ID de pago inválido",
+		})
+	}
+
+	var req UpdatePagoRequest
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "El cuerpo de la petición debe ser un JSON válido",
+		})
+	}
+
+	accion := strings.ToUpper(strings.TrimSpace(req.Accion))
+	if accion != "APROBAR" && accion != "RECHAZAR" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "accion inválida; valores permitidos: APROBAR, RECHAZAR",
+		})
+	}
+
+	tx, err := database.DB.Begin()
+	if err != nil {
+		log.Printf("❌ Error al iniciar transacción en AdminUpdatePago: %v", err)
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Error interno del servidor",
+		})
+	}
+	defer tx.Rollback()
+
+	var (
+		usuarioID string
+		duracion  string
+		estado    string
+	)
+	err = tx.QueryRow(`
+		SELECT usuario_id::text, duracion, estado
+		FROM pagos
+		WHERE id = $1
+		FOR UPDATE;
+	`, pagoID).Scan(&usuarioID, &duracion, &estado)
+
+	if err == sql.ErrNoRows {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+			"error": "Pago no encontrado",
+		})
+	} else if err != nil {
+		log.Printf("❌ Error al consultar pago en AdminUpdatePago: %v", err)
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Error interno del servidor",
+		})
+	}
+
+	if estado != "PENDIENTE" {
+		return c.Status(fiber.StatusConflict).JSON(fiber.Map{
+			"error": "Este pago ya fue procesado anteriormente",
+		})
+	}
+
+	if accion == "RECHAZAR" {
+		if _, err := tx.Exec(`
+			UPDATE pagos
+			SET estado = 'RECHAZADO', actualizado_en = NOW()
+			WHERE id = $1;
+		`, pagoID); err != nil {
+			log.Printf("❌ Error al rechazar pago en AdminUpdatePago: %v", err)
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+				"error": "Error interno del servidor",
+			})
+		}
+
+		if err := tx.Commit(); err != nil {
+			log.Printf("❌ Error al confirmar rechazo en AdminUpdatePago: %v", err)
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+				"error": "Error interno del servidor",
+			})
+		}
+
+		return c.Status(fiber.StatusOK).JSON(fiber.Map{
+			"id":     pagoID,
+			"estado": "RECHAZADO",
+		})
+	}
+
+	// Acción APROBAR: marcar pago como APROBADO y activar/extender licencia PRO en la misma transacción
+	if _, err := tx.Exec(`
+		UPDATE pagos
+		SET estado = 'APROBADO', actualizado_en = NOW()
+		WHERE id = $1;
+	`, pagoID); err != nil {
+		log.Printf("❌ Error al aprobar pago en AdminUpdatePago: %v", err)
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Error interno del servidor",
+		})
+	}
+
+	licencia, err := ExtenderLicenciaProTx(tx, usuarioID, duracion)
+	if err != nil {
+		if errors.Is(err, ErrLicenciaNoEncontrada) {
+			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+				"error": "Licencia no encontrada para este usuario",
+			})
+		}
+		if errors.Is(err, ErrDuracionInvalida) {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+				"error": err.Error(),
+			})
+		}
+		log.Printf("❌ Error al activar licencia PRO en AdminUpdatePago: %v", err)
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Error interno del servidor",
+		})
+	}
+
+	if err := tx.Commit(); err != nil {
+		log.Printf("❌ Error al confirmar aprobación en AdminUpdatePago: %v", err)
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Error interno del servidor",
+		})
+	}
+
+	return c.Status(fiber.StatusOK).JSON(fiber.Map{
+		"id":       pagoID,
+		"estado":   "APROBADO",
+		"licencia": licencia,
 	})
 }

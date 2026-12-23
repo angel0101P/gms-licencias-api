@@ -89,63 +89,126 @@
     </header>
 
     <main class="mx-auto max-w-7xl px-4 py-6 sm:px-6 space-y-6">
-      <!-- Métricas rápidas -->
-      <div class="grid grid-cols-2 gap-4 sm:grid-cols-4">
-        <div class="rounded-xl border border-slate-800 bg-slate-900 p-4">
-          <p class="text-xs font-medium text-slate-400">Total Gimnasios</p>
-          <p id="stat-total" class="mt-1 text-2xl font-bold text-white">0</p>
+      <!-- Pestañas de navegación -->
+      <nav class="flex items-center gap-2 border-b border-slate-800 pb-3">
+        <button
+          id="tab-gimnasios-btn"
+          type="button"
+          onclick="switchTab('gimnasios')"
+          class="rounded-lg bg-indigo-600/20 px-4 py-2 text-sm font-semibold text-indigo-300 ring-1 ring-indigo-500/40 transition"
+        >
+          Gimnasios
+        </button>
+        <button
+          id="tab-pagos-btn"
+          type="button"
+          onclick="switchTab('pagos')"
+          class="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium text-slate-400 hover:bg-slate-800/70 hover:text-slate-200 transition"
+        >
+          <span>Pagos</span>
+          <span
+            id="pending-pagos-badge"
+            class="hidden rounded-full bg-amber-500/20 px-2 py-0.5 text-xs font-bold text-amber-300 ring-1 ring-amber-500/40"
+          >0</span>
+        </button>
+      </nav>
+
+      <!-- Vista Pestaña Gimnasios -->
+      <div id="tab-gimnasios-panel" class="space-y-6">
+        <!-- Métricas rápidas -->
+        <div class="grid grid-cols-2 gap-4 sm:grid-cols-4">
+          <div class="rounded-xl border border-slate-800 bg-slate-900 p-4">
+            <p class="text-xs font-medium text-slate-400">Total Gimnasios</p>
+            <p id="stat-total" class="mt-1 text-2xl font-bold text-white">0</p>
+          </div>
+          <div class="rounded-xl border border-slate-800 bg-slate-900 p-4">
+            <p class="text-xs font-medium text-slate-400">Plan PRO</p>
+            <p id="stat-pro" class="mt-1 text-2xl font-bold text-indigo-400">0</p>
+          </div>
+          <div class="rounded-xl border border-slate-800 bg-slate-900 p-4">
+            <p class="text-xs font-medium text-slate-400">Plan FREE</p>
+            <p id="stat-free" class="mt-1 text-2xl font-bold text-slate-300">0</p>
+          </div>
+          <div class="rounded-xl border border-slate-800 bg-slate-900 p-4">
+            <p class="text-xs font-medium text-slate-400">Licencias Activas</p>
+            <p id="stat-activas" class="mt-1 text-2xl font-bold text-emerald-400">0</p>
+          </div>
         </div>
-        <div class="rounded-xl border border-slate-800 bg-slate-900 p-4">
-          <p class="text-xs font-medium text-slate-400">Plan PRO</p>
-          <p id="stat-pro" class="mt-1 text-2xl font-bold text-indigo-400">0</p>
+
+        <!-- Buscador -->
+        <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div class="relative w-full sm:max-w-md">
+            <input
+              id="search-input"
+              type="text"
+              placeholder="Buscar por nombre de gimnasio o correo..."
+              class="w-full rounded-lg border border-slate-800 bg-slate-900 pl-10 pr-4 py-2.5 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+            />
+            <svg class="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-500" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35m0 0A7.5 7.5 0 105.64 5.64a7.5 7.5 0 0011.01 11.01z" />
+            </svg>
+          </div>
+          <p id="results-count" class="text-xs text-slate-400"></p>
         </div>
-        <div class="rounded-xl border border-slate-800 bg-slate-900 p-4">
-          <p class="text-xs font-medium text-slate-400">Plan FREE</p>
-          <p id="stat-free" class="mt-1 text-2xl font-bold text-slate-300">0</p>
-        </div>
-        <div class="rounded-xl border border-slate-800 bg-slate-900 p-4">
-          <p class="text-xs font-medium text-slate-400">Licencias Activas</p>
-          <p id="stat-activas" class="mt-1 text-2xl font-bold text-emerald-400">0</p>
+
+        <!-- Tabla de Usuarios y Licencias -->
+        <div class="overflow-hidden rounded-xl border border-slate-800 bg-slate-900 shadow-lg">
+          <div class="overflow-x-auto">
+            <table class="min-w-full divide-y divide-slate-800 text-left text-sm">
+              <thead class="bg-slate-950/60 text-xs uppercase tracking-wider text-slate-400">
+                <tr>
+                  <th class="px-4 py-3.5 font-semibold">Gimnasio</th>
+                  <th class="px-4 py-3.5 font-semibold">Correo</th>
+                  <th class="px-4 py-3.5 font-semibold">Plan</th>
+                  <th class="px-4 py-3.5 font-semibold">Estado</th>
+                  <th class="px-4 py-3.5 font-semibold">Inicio PRO</th>
+                  <th class="px-4 py-3.5 font-semibold">Vence el</th>
+                  <th class="px-4 py-3.5 font-semibold text-right">Acciones Rápidas</th>
+                </tr>
+              </thead>
+              <tbody id="users-tbody" class="divide-y divide-slate-800/80">
+                <tr>
+                  <td colspan="7" class="px-5 py-10 text-center text-slate-400">Cargando datos...</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>
 
-      <!-- Buscador -->
-      <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div class="relative w-full sm:max-w-md">
-          <input
-            id="search-input"
-            type="text"
-            placeholder="Buscar por nombre de gimnasio o correo..."
-            class="w-full rounded-lg border border-slate-800 bg-slate-900 pl-10 pr-4 py-2.5 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
-          />
-          <svg class="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-500" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35m0 0A7.5 7.5 0 105.64 5.64a7.5 7.5 0 0011.01 11.01z" />
-          </svg>
+      <!-- Vista Pestaña Pagos -->
+      <div id="tab-pagos-panel" class="hidden space-y-4">
+        <div class="flex items-center justify-between">
+          <div>
+            <h2 class="text-base font-semibold text-white">Reportes de Pago Manuales</h2>
+            <p class="text-xs text-slate-400">Aprueba un pago pendiente para activar o extender la licencia PRO automáticamente.</p>
+          </div>
+          <p id="pagos-count" class="text-xs text-slate-400"></p>
         </div>
-        <p id="results-count" class="text-xs text-slate-400"></p>
-      </div>
 
-      <!-- Tabla de Usuarios y Licencias -->
-      <div class="overflow-hidden rounded-xl border border-slate-800 bg-slate-900 shadow-lg">
-        <div class="overflow-x-auto">
-          <table class="min-w-full divide-y divide-slate-800 text-left text-sm">
-            <thead class="bg-slate-950/60 text-xs uppercase tracking-wider text-slate-400">
-              <tr>
-                <th class="px-4 py-3.5 font-semibold">Gimnasio</th>
-                <th class="px-4 py-3.5 font-semibold">Correo</th>
-                <th class="px-4 py-3.5 font-semibold">Plan</th>
-                <th class="px-4 py-3.5 font-semibold">Estado</th>
-                <th class="px-4 py-3.5 font-semibold">Inicio PRO</th>
-                <th class="px-4 py-3.5 font-semibold">Vence el</th>
-                <th class="px-4 py-3.5 font-semibold text-right">Acciones Rápidas</th>
-              </tr>
-            </thead>
-            <tbody id="users-tbody" class="divide-y divide-slate-800/80">
-              <tr>
-                <td colspan="7" class="px-5 py-10 text-center text-slate-400">Cargando datos...</td>
-              </tr>
-            </tbody>
-          </table>
+        <div class="overflow-hidden rounded-xl border border-slate-800 bg-slate-900 shadow-lg">
+          <div class="overflow-x-auto">
+            <table class="min-w-full divide-y divide-slate-800 text-left text-sm">
+              <thead class="bg-slate-950/60 text-xs uppercase tracking-wider text-slate-400">
+                <tr>
+                  <th class="px-4 py-3.5 font-semibold">Fecha</th>
+                  <th class="px-4 py-3.5 font-semibold">Gimnasio</th>
+                  <th class="px-4 py-3.5 font-semibold">Método de Pago</th>
+                  <th class="px-4 py-3.5 font-semibold">Plan</th>
+                  <th class="px-4 py-3.5 font-semibold">Monto USD</th>
+                  <th class="px-4 py-3.5 font-semibold">Referencia</th>
+                  <th class="px-4 py-3.5 font-semibold">Datos del Emisor</th>
+                  <th class="px-4 py-3.5 font-semibold">Estado</th>
+                  <th class="px-4 py-3.5 font-semibold text-right">Acciones</th>
+                </tr>
+              </thead>
+              <tbody id="pagos-tbody" class="divide-y divide-slate-800/80">
+                <tr>
+                  <td colspan="9" class="px-5 py-10 text-center text-slate-400">Cargando pagos...</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>
     </main>
@@ -207,6 +270,8 @@
   <script>
     const STORAGE_KEY = 'gms_admin_key';
     let allUsers = [];
+    let allPagos = [];
+    let activeTab = 'gimnasios';
 
     const loginView = document.getElementById('login-view');
     const dashboardView = document.getElementById('dashboard-view');
@@ -215,6 +280,9 @@
     const loginError = document.getElementById('login-error');
     const loginBtn = document.getElementById('login-btn');
     const usersTbody = document.getElementById('users-tbody');
+    const pagosTbody = document.getElementById('pagos-tbody');
+    const pagosCount = document.getElementById('pagos-count');
+    const pendingPagosBadge = document.getElementById('pending-pagos-badge');
     const searchInput = document.getElementById('search-input');
     const resultsCount = document.getElementById('results-count');
     const createModal = document.getElementById('create-modal');
@@ -420,11 +488,176 @@
       }).join('');
     }
 
+    async function fetchPagos(keyOverride = null) {
+      const key = keyOverride !== null ? keyOverride : getAdminKey();
+      const res = await fetch('/api/v1/admin/pagos', {
+        headers: { 'X-Admin-Key': key }
+      });
+
+      if (res.status === 401) {
+        sessionStorage.removeItem(STORAGE_KEY);
+        throw new Error('UNAUTHORIZED');
+      }
+
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || 'Error al cargar pagos');
+      }
+
+      return await res.json();
+    }
+
+    function formatDateTime(isoStr) {
+      if (!isoStr) return '<span class="text-slate-500">—</span>';
+      const d = new Date(isoStr);
+      if (isNaN(d.getTime())) return '<span class="text-slate-500">—</span>';
+      const day = String(d.getDate()).padStart(2, '0');
+      const month = String(d.getMonth() + 1).padStart(2, '0');
+      const year = d.getFullYear();
+      const hours = String(d.getHours()).padStart(2, '0');
+      const mins = String(d.getMinutes()).padStart(2, '0');
+      return `${day}/${month}/${year} ${hours}:${mins}`;
+    }
+
+    function pagoEstadoBadge(estado) {
+      if (estado === 'APROBADO') {
+        return '<span class="inline-flex items-center rounded-full bg-emerald-500/20 px-2.5 py-0.5 text-xs font-semibold text-emerald-300 ring-1 ring-emerald-500/40">APROBADO</span>';
+      }
+      if (estado === 'RECHAZADO') {
+        return '<span class="inline-flex items-center rounded-full bg-rose-500/20 px-2.5 py-0.5 text-xs font-semibold text-rose-300 ring-1 ring-rose-500/40">RECHAZADO</span>';
+      }
+      return '<span class="inline-flex items-center rounded-full bg-amber-500/20 px-2.5 py-0.5 text-xs font-semibold text-amber-300 ring-1 ring-amber-500/40">PENDIENTE</span>';
+    }
+
+    function formatDuracionLabel(duracion) {
+      if (duracion === '1_anio') return '1 Año';
+      if (duracion === '1_mes') return '1 Mes';
+      return escapeHtml(duracion);
+    }
+
+    window.switchTab = function(tab) {
+      activeTab = tab;
+      const gymBtn = document.getElementById('tab-gimnasios-btn');
+      const pagosBtn = document.getElementById('tab-pagos-btn');
+      const gymPanel = document.getElementById('tab-gimnasios-panel');
+      const pagosPanel = document.getElementById('tab-pagos-panel');
+
+      const activeClasses = 'rounded-lg bg-indigo-600/20 px-4 py-2 text-sm font-semibold text-indigo-300 ring-1 ring-indigo-500/40 transition';
+      const inactiveClasses = 'rounded-lg px-4 py-2 text-sm font-medium text-slate-400 hover:bg-slate-800/70 hover:text-slate-200 transition';
+
+      if (tab === 'pagos') {
+        gymBtn.className = inactiveClasses;
+        pagosBtn.className = 'inline-flex items-center gap-2 ' + activeClasses;
+        gymPanel.classList.add('hidden');
+        pagosPanel.classList.remove('hidden');
+      } else {
+        gymBtn.className = activeClasses;
+        pagosBtn.className = 'inline-flex items-center gap-2 ' + inactiveClasses;
+        pagosPanel.classList.add('hidden');
+        gymPanel.classList.remove('hidden');
+      }
+    };
+
+    function renderPagosTable() {
+      const pendientes = allPagos.filter(p => p.estado === 'PENDIENTE').length;
+      if (pendientes > 0) {
+        pendingPagosBadge.textContent = pendientes;
+        pendingPagosBadge.classList.remove('hidden');
+      } else {
+        pendingPagosBadge.classList.add('hidden');
+      }
+
+      pagosCount.textContent = `${allPagos.length} pago(s) · ${pendientes} pendiente(s)`;
+
+      if (allPagos.length === 0) {
+        pagosTbody.innerHTML = `
+          <tr>
+            <td colspan="9" class="px-5 py-10 text-center text-slate-400">
+              No hay reportes de pago registrados todavía.
+            </td>
+          </tr>`;
+        return;
+      }
+
+      pagosTbody.innerHTML = allPagos.map(p => {
+        const isPending = p.estado === 'PENDIENTE';
+        const monto = Number(p.monto_usd || 0).toFixed(2);
+        return `
+          <tr class="hover:bg-slate-800/40 transition">
+            <td class="px-4 py-3.5 text-slate-300 whitespace-nowrap text-xs">${formatDateTime(p.creado_en)}</td>
+            <td class="px-4 py-3.5">
+              <div class="font-medium text-white">${escapeHtml(p.nombre_gimnasio || '(Sin nombre)')}</div>
+              <div class="text-xs text-slate-400">${escapeHtml(p.email)}</div>
+            </td>
+            <td class="px-4 py-3.5 text-slate-200 whitespace-nowrap">${escapeHtml(p.metodo_pago)}</td>
+            <td class="px-4 py-3.5 whitespace-nowrap">
+              <span class="inline-flex items-center rounded-md bg-indigo-500/15 px-2 py-0.5 text-xs font-medium text-indigo-300 ring-1 ring-indigo-500/30">${formatDuracionLabel(p.duracion)}</span>
+            </td>
+            <td class="px-4 py-3.5 font-semibold text-emerald-300 whitespace-nowrap">$${monto}</td>
+            <td class="px-4 py-3.5 font-mono text-xs text-slate-200">${escapeHtml(p.referencia)}</td>
+            <td class="px-4 py-3.5 text-xs text-slate-300 max-w-xs break-words">${escapeHtml(p.datos_emisor || '—')}</td>
+            <td class="px-4 py-3.5 whitespace-nowrap">${pagoEstadoBadge(p.estado)}</td>
+            <td class="px-4 py-3.5 whitespace-nowrap">
+              ${isPending ? `
+                <div class="flex items-center justify-end gap-1.5">
+                  <button
+                    type="button"
+                    onclick="processPago(${p.id}, 'APROBAR')"
+                    class="rounded-md bg-emerald-600/20 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 ring-1 ring-emerald-500/40 transition hover:bg-emerald-600 hover:text-white"
+                  >
+                    Aprobar
+                  </button>
+                  <button
+                    type="button"
+                    onclick="processPago(${p.id}, 'RECHAZAR')"
+                    class="rounded-md bg-rose-500/15 px-2.5 py-1 text-[11px] font-semibold text-rose-300 ring-1 ring-rose-500/30 transition hover:bg-rose-600 hover:text-white"
+                  >
+                    Rechazar
+                  </button>
+                </div>
+              ` : '<div class="text-right text-xs text-slate-500">Procesado</div>'}
+            </td>
+          </tr>`;
+      }).join('');
+    }
+
+    window.processPago = async function(pagoId, accion) {
+      try {
+        const res = await fetch(`/api/v1/admin/pagos/${encodeURIComponent(pagoId)}`, {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Admin-Key': getAdminKey()
+          },
+          body: JSON.stringify({ accion })
+        });
+
+        if (res.status === 401) {
+          sessionStorage.removeItem(STORAGE_KEY);
+          showLogin('Sesión expirada. Ingresa la ADMIN_KEY nuevamente.');
+          return;
+        }
+
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data.error || 'No se pudo procesar el pago');
+        }
+
+        showToast(accion === 'APROBAR' ? 'Pago aprobado y licencia PRO activada' : 'Pago rechazado');
+        await loadDashboard();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    };
+
     async function loadDashboard() {
       try {
-        allUsers = await fetchUsers();
+        const [users, pagos] = await Promise.all([fetchUsers(), fetchPagos()]);
+        allUsers = users;
+        allPagos = pagos;
         updateStats(allUsers);
         renderTable();
+        renderPagosTable();
         showDashboard();
       } catch (err) {
         if (err.message === 'UNAUTHORIZED') {
@@ -475,11 +708,14 @@
       loginError.classList.add('hidden');
 
       try {
-        allUsers = await fetchUsers(key);
+        const [users, pagos] = await Promise.all([fetchUsers(key), fetchPagos(key)]);
+        allUsers = users;
+        allPagos = pagos;
         sessionStorage.setItem(STORAGE_KEY, key);
         adminKeyInput.value = '';
         updateStats(allUsers);
         renderTable();
+        renderPagosTable();
         showDashboard();
       } catch (err) {
         showLogin(err.message === 'UNAUTHORIZED' ? 'ADMIN_KEY incorrecta.' : err.message);
@@ -497,6 +733,7 @@
     document.getElementById('logout-btn').addEventListener('click', () => {
       sessionStorage.removeItem(STORAGE_KEY);
       allUsers = [];
+      allPagos = [];
       showLogin();
     });
 
