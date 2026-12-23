@@ -1,0 +1,535 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GMS Admin — Gestión de Licencias</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen antialiased">
+
+  <!-- Toast de notificaciones -->
+  <div id="toast" class="fixed bottom-5 right-5 z-50 hidden max-w-sm rounded-lg px-4 py-3 text-sm font-medium shadow-xl transition-all"></div>
+
+  <!-- Pantalla de Acceso -->
+  <section id="login-view" class="flex min-h-screen items-center justify-center px-4">
+    <div class="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900/90 p-8 shadow-2xl">
+      <div class="mb-6 text-center">
+        <div class="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-indigo-600/20 text-indigo-400 ring-1 ring-indigo-500/30">
+          <svg class="h-6 w-6" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 10-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 002.25-2.25v-6.75a2.25 2.25 0 00-2.25-2.25H6.75a2.25 2.25 0 00-2.25 2.25v6.75a2.25 2.25 0 002.25 2.25z" />
+          </svg>
+        </div>
+        <h1 class="text-2xl font-bold tracking-tight text-white">GMS Licencias Admin</h1>
+        <p class="mt-1 text-sm text-slate-400">Ingresa la clave de administrador para gestionar gimnasios y planes.</p>
+      </div>
+
+      <form id="login-form" class="space-y-4">
+        <div>
+          <label for="admin-key-input" class="block text-sm font-medium text-slate-300">ADMIN_KEY</label>
+          <input
+            id="admin-key-input"
+            type="password"
+            required
+            autocomplete="off"
+            placeholder="••••••••••••••••"
+            class="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+          />
+        </div>
+        <p id="login-error" class="hidden text-sm text-rose-400"></p>
+        <button
+          id="login-btn"
+          type="submit"
+          class="w-full rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/50 disabled:opacity-50"
+        >
+          Acceder al Panel
+        </button>
+      </form>
+    </div>
+  </section>
+
+  <!-- Dashboard de Gestión -->
+  <section id="dashboard-view" class="hidden min-h-screen">
+    <!-- Barra superior -->
+    <header class="border-b border-slate-800 bg-slate-900/80 backdrop-blur">
+      <div class="mx-auto flex max-w-7xl items-center justify-between px-4 py-4 sm:px-6">
+        <div class="flex items-center gap-3">
+          <div class="flex h-9 w-9 items-center justify-center rounded-lg bg-indigo-600 text-sm font-bold text-white">
+            GMS
+          </div>
+          <div>
+            <h1 class="text-lg font-semibold text-white leading-tight">Panel de Licencias</h1>
+            <p class="text-xs text-slate-400">Administración de gimnasios y suscripciones</p>
+          </div>
+        </div>
+        <div class="flex items-center gap-2.5">
+          <button
+            id="refresh-btn"
+            type="button"
+            class="rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-medium text-slate-200 transition hover:bg-slate-700"
+          >
+            ↻ Recargar
+          </button>
+          <button
+            id="open-modal-btn"
+            type="button"
+            class="rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-indigo-500"
+          >
+            + Nuevo Gimnasio
+          </button>
+          <button
+            id="logout-btn"
+            type="button"
+            class="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs font-medium text-rose-300 transition hover:bg-rose-500/20"
+          >
+            Salir
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main class="mx-auto max-w-7xl px-4 py-6 sm:px-6 space-y-6">
+      <!-- Métricas rápidas -->
+      <div class="grid grid-cols-2 gap-4 sm:grid-cols-4">
+        <div class="rounded-xl border border-slate-800 bg-slate-900 p-4">
+          <p class="text-xs font-medium text-slate-400">Total Gimnasios</p>
+          <p id="stat-total" class="mt-1 text-2xl font-bold text-white">0</p>
+        </div>
+        <div class="rounded-xl border border-slate-800 bg-slate-900 p-4">
+          <p class="text-xs font-medium text-slate-400">Plan PRO</p>
+          <p id="stat-pro" class="mt-1 text-2xl font-bold text-indigo-400">0</p>
+        </div>
+        <div class="rounded-xl border border-slate-800 bg-slate-900 p-4">
+          <p class="text-xs font-medium text-slate-400">Plan FREE</p>
+          <p id="stat-free" class="mt-1 text-2xl font-bold text-slate-300">0</p>
+        </div>
+        <div class="rounded-xl border border-slate-800 bg-slate-900 p-4">
+          <p class="text-xs font-medium text-slate-400">Licencias Activas</p>
+          <p id="stat-activas" class="mt-1 text-2xl font-bold text-emerald-400">0</p>
+        </div>
+      </div>
+
+      <!-- Buscador -->
+      <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div class="relative w-full sm:max-w-md">
+          <input
+            id="search-input"
+            type="text"
+            placeholder="Buscar por nombre de gimnasio o correo..."
+            class="w-full rounded-lg border border-slate-800 bg-slate-900 pl-10 pr-4 py-2.5 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+          />
+          <svg class="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-500" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35m0 0A7.5 7.5 0 105.64 5.64a7.5 7.5 0 0011.01 11.01z" />
+          </svg>
+        </div>
+        <p id="results-count" class="text-xs text-slate-400"></p>
+      </div>
+
+      <!-- Tabla de Usuarios y Licencias -->
+      <div class="overflow-hidden rounded-xl border border-slate-800 bg-slate-900 shadow-lg">
+        <div class="overflow-x-auto">
+          <table class="min-w-full divide-y divide-slate-800 text-left text-sm">
+            <thead class="bg-slate-950/60 text-xs uppercase tracking-wider text-slate-400">
+              <tr>
+                <th class="px-5 py-3.5 font-semibold">Gimnasio</th>
+                <th class="px-5 py-3.5 font-semibold">Correo</th>
+                <th class="px-5 py-3.5 font-semibold">Plan</th>
+                <th class="px-5 py-3.5 font-semibold">Estado</th>
+                <th class="px-5 py-3.5 font-semibold text-right">Acciones Rápidas</th>
+              </tr>
+            </thead>
+            <tbody id="users-tbody" class="divide-y divide-slate-800/80">
+              <tr>
+                <td colspan="5" class="px-5 py-10 text-center text-slate-400">Cargando datos...</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </main>
+  </section>
+
+  <!-- Modal Crear Gimnasio -->
+  <div id="create-modal" class="fixed inset-0 z-40 hidden items-center justify-center bg-black/70 px-4 backdrop-blur-sm">
+    <div class="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900 p-6 shadow-2xl">
+      <div class="mb-5 flex items-center justify-between">
+        <h2 class="text-lg font-semibold text-white">Nuevo Gimnasio</h2>
+        <button id="close-modal-btn" type="button" class="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white">✕</button>
+      </div>
+
+      <form id="create-form" class="space-y-4">
+        <div>
+          <label class="block text-xs font-medium text-slate-300">Nombre del Gimnasio</label>
+          <input id="new-nombre" type="text" required placeholder="Ej. Iron Fitness" class="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-indigo-500 focus:outline-none" />
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-300">Correo Electrónico</label>
+          <input id="new-email" type="email" required placeholder="admin@gimnasio.com" class="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-indigo-500 focus:outline-none" />
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-300">Contraseña (mín. 6 caracteres)</label>
+          <input id="new-password" type="password" required minlength="6" placeholder="••••••••" class="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-indigo-500 focus:outline-none" />
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-medium text-slate-300">Plan</label>
+            <select id="new-plan" class="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-indigo-500 focus:outline-none">
+              <option value="FREE">FREE</option>
+              <option value="PRO">PRO</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-300">Estado</label>
+            <select id="new-estado" class="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-indigo-500 focus:outline-none">
+              <option value="ACTIVA">ACTIVA</option>
+              <option value="VENCIDA">VENCIDA</option>
+              <option value="SUSPENDIDA">SUSPENDIDA</option>
+            </select>
+          </div>
+        </div>
+
+        <p id="create-error" class="hidden text-xs text-rose-400"></p>
+
+        <div class="flex justify-end gap-2 pt-2">
+          <button id="cancel-modal-btn" type="button" class="rounded-lg border border-slate-700 px-4 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800">
+            Cancelar
+          </button>
+          <button id="submit-create-btn" type="submit" class="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50">
+            Crear Gimnasio
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script>
+    const STORAGE_KEY = 'gms_admin_key';
+    let allUsers = [];
+
+    const loginView = document.getElementById('login-view');
+    const dashboardView = document.getElementById('dashboard-view');
+    const loginForm = document.getElementById('login-form');
+    const adminKeyInput = document.getElementById('admin-key-input');
+    const loginError = document.getElementById('login-error');
+    const loginBtn = document.getElementById('login-btn');
+    const usersTbody = document.getElementById('users-tbody');
+    const searchInput = document.getElementById('search-input');
+    const resultsCount = document.getElementById('results-count');
+    const createModal = document.getElementById('create-modal');
+    const createForm = document.getElementById('create-form');
+    const createError = document.getElementById('create-error');
+    const submitCreateBtn = document.getElementById('submit-create-btn');
+
+    function getAdminKey() {
+      return sessionStorage.getItem(STORAGE_KEY) || '';
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    let toastTimer;
+    function showToast(message, isError = false) {
+      const toast = document.getElementById('toast');
+      toast.textContent = message;
+      toast.className = `fixed bottom-5 right-5 z-50 max-w-sm rounded-lg px-4 py-3 text-sm font-medium shadow-xl border ${
+        isError
+          ? 'bg-rose-950/95 text-rose-200 border-rose-700'
+          : 'bg-emerald-950/95 text-emerald-200 border-emerald-700'
+      }`;
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toast.classList.add('hidden'), 3200);
+    }
+
+    function showLogin(errorMsg = '') {
+      dashboardView.classList.add('hidden');
+      loginView.classList.remove('hidden');
+      if (errorMsg) {
+        loginError.textContent = errorMsg;
+        loginError.classList.remove('hidden');
+      } else {
+        loginError.classList.add('hidden');
+      }
+    }
+
+    function showDashboard() {
+      loginView.classList.add('hidden');
+      dashboardView.classList.remove('hidden');
+    }
+
+    async function fetchUsers(keyOverride = null) {
+      const key = keyOverride !== null ? keyOverride : getAdminKey();
+      const res = await fetch('/api/v1/admin/usuarios', {
+        headers: { 'X-Admin-Key': key }
+      });
+
+      if (res.status === 401) {
+        sessionStorage.removeItem(STORAGE_KEY);
+        throw new Error('UNAUTHORIZED');
+      }
+
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || 'Error al cargar usuarios');
+      }
+
+      return await res.json();
+    }
+
+    function updateStats(users) {
+      document.getElementById('stat-total').textContent = users.length;
+      document.getElementById('stat-pro').textContent = users.filter(u => u.tipo_plan === 'PRO').length;
+      document.getElementById('stat-free').textContent = users.filter(u => u.tipo_plan === 'FREE').length;
+      document.getElementById('stat-activas').textContent = users.filter(u => u.estado_licencia === 'ACTIVA').length;
+    }
+
+    function planBadge(plan) {
+      if (plan === 'PRO') {
+        return '<span class="inline-flex items-center rounded-full bg-indigo-500/20 px-2.5 py-0.5 text-xs font-semibold text-indigo-300 ring-1 ring-indigo-500/40">PRO</span>';
+      }
+      return '<span class="inline-flex items-center rounded-full bg-slate-700/60 px-2.5 py-0.5 text-xs font-semibold text-slate-300 ring-1 ring-slate-600">FREE</span>';
+    }
+
+    function estadoBadge(estado) {
+      if (estado === 'ACTIVA') {
+        return '<span class="inline-flex items-center rounded-full bg-emerald-500/20 px-2.5 py-0.5 text-xs font-semibold text-emerald-300 ring-1 ring-emerald-500/40">ACTIVA</span>';
+      }
+      if (estado === 'VENCIDA') {
+        return '<span class="inline-flex items-center rounded-full bg-amber-500/20 px-2.5 py-0.5 text-xs font-semibold text-amber-300 ring-1 ring-amber-500/40">VENCIDA</span>';
+      }
+      return '<span class="inline-flex items-center rounded-full bg-rose-500/20 px-2.5 py-0.5 text-xs font-semibold text-rose-300 ring-1 ring-rose-500/40">SUSPENDIDA</span>';
+    }
+
+    function renderTable() {
+      const q = searchInput.value.trim().toLowerCase();
+      const filtered = allUsers.filter(u =>
+        (u.nombre_gimnasio || '').toLowerCase().includes(q) ||
+        (u.email || '').toLowerCase().includes(q)
+      );
+
+      resultsCount.textContent = `Mostrando ${filtered.length} de ${allUsers.length} gimnasio(s)`;
+
+      if (filtered.length === 0) {
+        usersTbody.innerHTML = `
+          <tr>
+            <td colspan="5" class="px-5 py-10 text-center text-slate-400">
+              No se encontraron gimnasios con ese criterio.
+            </td>
+          </tr>`;
+        return;
+      }
+
+      usersTbody.innerHTML = filtered.map(u => {
+        const nextPlan = u.tipo_plan === 'PRO' ? 'FREE' : 'PRO';
+        const uid = escapeHtml(u.usuario_id);
+        const currentPlan = escapeHtml(u.tipo_plan);
+        const currentEstado = escapeHtml(u.estado_licencia);
+
+        const estadoBtn = (target, label, colorClasses) => {
+          const isActive = u.estado_licencia === target;
+          return `
+            <button
+              type="button"
+              ${isActive ? 'disabled' : ''}
+              onclick="updateLicense('${uid}', '${currentPlan}', '${target}')"
+              class="rounded-md px-2 py-1 text-[11px] font-medium transition ${
+                isActive
+                  ? 'bg-slate-800 text-slate-500 cursor-not-allowed opacity-50'
+                  : colorClasses
+              }"
+            >${label}</button>`;
+        };
+
+        return `
+          <tr class="hover:bg-slate-800/40 transition">
+            <td class="px-5 py-3.5">
+              <div class="font-medium text-white">${escapeHtml(u.nombre_gimnasio || '(Sin nombre)')}</div>
+              <div class="text-[11px] font-mono text-slate-500">${uid}</div>
+            </td>
+            <td class="px-5 py-3.5 text-slate-300">${escapeHtml(u.email)}</td>
+            <td class="px-5 py-3.5">${planBadge(u.tipo_plan)}</td>
+            <td class="px-5 py-3.5">${estadoBadge(u.estado_licencia)}</td>
+            <td class="px-5 py-3.5">
+              <div class="flex flex-wrap items-center justify-end gap-1.5">
+                <button
+                  type="button"
+                  onclick="updateLicense('${uid}', '${nextPlan}', '${currentEstado}')"
+                  class="rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                    nextPlan === 'PRO'
+                      ? 'bg-indigo-600/20 text-indigo-300 ring-1 ring-indigo-500/40 hover:bg-indigo-600 hover:text-white'
+                      : 'bg-slate-700/60 text-slate-300 ring-1 ring-slate-600 hover:bg-slate-600 hover:text-white'
+                  }"
+                >
+                  Cambiar a ${nextPlan}
+                </button>
+                <span class="mx-0.5 text-slate-700">|</span>
+                ${estadoBtn('ACTIVA', 'Activa', 'bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30 hover:bg-emerald-600 hover:text-white')}
+                ${estadoBtn('VENCIDA', 'Vencida', 'bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/30 hover:bg-amber-600 hover:text-white')}
+                ${estadoBtn('SUSPENDIDA', 'Suspender', 'bg-rose-500/15 text-rose-300 ring-1 ring-rose-500/30 hover:bg-rose-600 hover:text-white')}
+              </div>
+            </td>
+          </tr>`;
+      }).join('');
+    }
+
+    async function loadDashboard() {
+      try {
+        allUsers = await fetchUsers();
+        updateStats(allUsers);
+        renderTable();
+        showDashboard();
+      } catch (err) {
+        if (err.message === 'UNAUTHORIZED') {
+          showLogin('Clave de administrador inválida o expirada.');
+        } else {
+          showToast(err.message, true);
+        }
+      }
+    }
+
+    window.updateLicense = async function(usuarioId, tipoPlan, estado) {
+      try {
+        const res = await fetch(`/api/v1/admin/licencias/${encodeURIComponent(usuarioId)}`, {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Admin-Key': getAdminKey()
+          },
+          body: JSON.stringify({ tipo_plan: tipoPlan, estado })
+        });
+
+        if (res.status === 401) {
+          sessionStorage.removeItem(STORAGE_KEY);
+          showLogin('Sesión expirada. Ingresa la ADMIN_KEY nuevamente.');
+          return;
+        }
+
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data.error || 'No se pudo actualizar la licencia');
+        }
+
+        showToast(`Licencia actualizada: ${tipoPlan} · ${estado}`);
+        await loadDashboard();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    };
+
+    // Eventos de Login
+    loginForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const key = adminKeyInput.value.trim();
+      if (!key) return;
+
+      loginBtn.disabled = true;
+      loginBtn.textContent = 'Validando...';
+      loginError.classList.add('hidden');
+
+      try {
+        allUsers = await fetchUsers(key);
+        sessionStorage.setItem(STORAGE_KEY, key);
+        adminKeyInput.value = '';
+        updateStats(allUsers);
+        renderTable();
+        showDashboard();
+      } catch (err) {
+        showLogin(err.message === 'UNAUTHORIZED' ? 'ADMIN_KEY incorrecta.' : err.message);
+      } finally {
+        loginBtn.disabled = false;
+        loginBtn.textContent = 'Acceder al Panel';
+      }
+    });
+
+    // Búsqueda en tiempo real
+    searchInput.addEventListener('input', renderTable);
+
+    // Recargar y Cerrar Sesión
+    document.getElementById('refresh-btn').addEventListener('click', loadDashboard);
+    document.getElementById('logout-btn').addEventListener('click', () => {
+      sessionStorage.removeItem(STORAGE_KEY);
+      allUsers = [];
+      showLogin();
+    });
+
+    // Modal Crear Gimnasio
+    function openModal() {
+      createForm.reset();
+      createError.classList.add('hidden');
+      createModal.classList.remove('hidden');
+      createModal.classList.add('flex');
+    }
+    function closeModal() {
+      createModal.classList.add('hidden');
+      createModal.classList.remove('flex');
+    }
+
+    document.getElementById('open-modal-btn').addEventListener('click', openModal);
+    document.getElementById('close-modal-btn').addEventListener('click', closeModal);
+    document.getElementById('cancel-modal-btn').addEventListener('click', closeModal);
+    createModal.addEventListener('click', (e) => {
+      if (e.target === createModal) closeModal();
+    });
+
+    createForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      createError.classList.add('hidden');
+      submitCreateBtn.disabled = true;
+      submitCreateBtn.textContent = 'Creando...';
+
+      const payload = {
+        nombre_gimnasio: document.getElementById('new-nombre').value.trim(),
+        email: document.getElementById('new-email').value.trim(),
+        password: document.getElementById('new-password').value,
+        tipo_plan: document.getElementById('new-plan').value,
+        estado: document.getElementById('new-estado').value
+      };
+
+      try {
+        const res = await fetch('/api/v1/admin/usuarios', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Admin-Key': getAdminKey()
+          },
+          body: JSON.stringify(payload)
+        });
+
+        if (res.status === 401) {
+          closeModal();
+          sessionStorage.removeItem(STORAGE_KEY);
+          showLogin('Sesión expirada. Ingresa la ADMIN_KEY nuevamente.');
+          return;
+        }
+
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data.error || 'No se pudo crear el gimnasio');
+        }
+
+        closeModal();
+        showToast(`Gimnasio "${data.nombre_gimnasio}" creado con éxito`);
+        await loadDashboard();
+      } catch (err) {
+        createError.textContent = err.message;
+        createError.classList.remove('hidden');
+      } finally {
+        submitCreateBtn.disabled = false;
+        submitCreateBtn.textContent = 'Crear Gimnasio';
+      }
+    });
+
+    // Auto-inicio si ya existe ADMIN_KEY en sessionStorage
+    if (getAdminKey()) {
+      loadDashboard();
+    } else {
+      showLogin();
+    }
+  </script>
+</body>
+</html>

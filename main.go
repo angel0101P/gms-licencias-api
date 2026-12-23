@@ -1,11 +1,13 @@
 package main
 
 import (
+	_ "embed"
 	"log"
 	"os"
 
 	"esphytechs-api/controllers"
 	"esphytechs-api/database"
+	"esphytechs-api/middleware"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/gofiber/fiber/v2/middleware/cors"
@@ -13,6 +15,9 @@ import (
 	"github.com/gofiber/fiber/v2/middleware/recover"
 	"github.com/joho/godotenv"
 )
+
+//go:embed admin/index.html
+var adminHTML []byte
 
 func main() {
 	// 1. Cargar variables de entorno desde el archivo .env
@@ -42,11 +47,23 @@ func main() {
 		})
 	})
 
+	// Panel de administración web embebido en el binario
+	app.Get("/admin", func(c *fiber.Ctx) error {
+		c.Type("html", "utf-8")
+		return c.Send(adminHTML)
+	})
+
 	// 4. Montar grupo de rutas /api/v1
 	v1 := app.Group("/api/v1")
 	v1.Post("/login", controllers.Login)
 	v1.Post("/register", controllers.Register)
 	v1.Get("/licencia/:usuario_id", controllers.GetLicencia)
+
+	// Rutas privadas de administración protegidas por X-Admin-Key
+	adminAPI := v1.Group("/admin", middleware.AdminAuth())
+	adminAPI.Get("/usuarios", controllers.AdminListUsuarios)
+	adminAPI.Post("/usuarios", controllers.AdminCreateUsuario)
+	adminAPI.Patch("/licencias/:usuario_id", controllers.AdminUpdateLicencia)
 
 	// 5. Iniciar el servidor HTTP
 	port := os.Getenv("PORT")
