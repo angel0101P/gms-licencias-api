@@ -40,6 +40,19 @@ func ConnectDB() {
 		log.Printf("⚠️ AVISO: No se pudo verificar la conexión con Neon (revisa DATABASE_URL): %v", err)
 	} else {
 		fmt.Println(" Conexión exitosa a la base de datos PostgreSQL en Neon")
+		runMigrations()
+	}
+}
+
+// runMigrations ejecuta migraciones idempotentes necesarias al arrancar la API
+func runMigrations() {
+	migrationQuery := `
+		ALTER TABLE licencias
+		  ADD COLUMN IF NOT EXISTS fecha_inicio_pro TIMESTAMP WITH TIME ZONE,
+		  ADD COLUMN IF NOT EXISTS fecha_vencimiento TIMESTAMP WITH TIME ZONE;
+	`
+	if _, err := DB.Exec(migrationQuery); err != nil {
+		log.Printf("⚠️ AVISO: Error al ejecutar migración automática en licencias: %v", err)
 	}
 }
 

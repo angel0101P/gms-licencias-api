@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"log"
 	"strings"
+	"time"
 
 	"esphytechs-api/database"
 
@@ -20,10 +21,12 @@ type LoginRequest struct {
 
 // LoginResponse representa la respuesta exitosa con la licencia del cliente
 type LoginResponse struct {
-	UsuarioID      string `json:"usuario_id"`
-	NombreGimnasio string `json:"nombre_gimnasio"`
-	TipoPlan       string `json:"tipo_plan"`
-	EstadoLicencia string `json:"estado_licencia"`
+	UsuarioID        string  `json:"usuario_id"`
+	NombreGimnasio   string  `json:"nombre_gimnasio"`
+	TipoPlan         string  `json:"tipo_plan"`
+	EstadoLicencia   string  `json:"estado_licencia"`
+	FechaInicioPro   *string `json:"fecha_inicio_pro"`
+	FechaVencimiento *string `json:"fecha_vencimiento"`
 }
 
 // RegisterRequest representa los datos de entrada para registrar un nuevo gimnasio
@@ -35,9 +38,35 @@ type RegisterRequest struct {
 
 // LicenciaResponse representa la respuesta al consultar el estado de licencia de un usuario
 type LicenciaResponse struct {
-	UsuarioID      string `json:"usuario_id"`
-	TipoPlan       string `json:"tipo_plan"`
-	EstadoLicencia string `json:"estado_licencia"`
+	UsuarioID        string  `json:"usuario_id"`
+	TipoPlan         string  `json:"tipo_plan"`
+	EstadoLicencia   string  `json:"estado_licencia"`
+	FechaInicioPro   *string `json:"fecha_inicio_pro"`
+	FechaVencimiento *string `json:"fecha_vencimiento"`
+}
+
+// formatNullTime convierte un sql.NullTime a puntero string ISO 8601 (RFC3339) o nil
+func formatNullTime(nt sql.NullTime) *string {
+	if !nt.Valid {
+		return nil
+	}
+	formatted := nt.Time.UTC().Format(time.RFC3339)
+	return &formatted
+}
+
+// evaluarVencimientoLicencia verifica al vuelo si una licencia PRO activa ya venció.
+// Si venció, actualiza la fila en Neon a 'VENCIDA' y retorna "VENCIDA".
+func evaluarVencimientoLicencia(licenciaID int64, tipoPlan, estado string, fechaVencimiento sql.NullTime) string {
+	if tipoPlan == "PRO" && estado == "ACTIVA" && fechaVencimiento.Valid && fechaVencimiento.Time.UTC().Before(time.Now().UTC()) {
+		if _, err := database.DB.Exec(
+			`UPDATE licencias SET estado = 'VENCIDA', actualizado_en = NOW() WHERE id = $1`,
+			licenciaID,
+		); err != nil {
+			log.Printf("⚠️ Error al actualizar estado a VENCIDA para licencia %d: %v", licenciaID, err)
+		}
+		return "VENCIDA"
+	}
+	return estado
 }
 
 // verifyPassword valida la contraseña únicamente contra un hash bcrypt
@@ -71,11 +100,14 @@ func Login(c *fiber.Ctx) error {
 	// - licencias: usuario_id (uuid), tipo_plan, estado
 	query := `
 		SELECT 
+			l.id,
 			u.id::text,
 			u.password_hash,
 			COALESCE(u.nombre_gimnasio, ''),
 			COALESCE(l.tipo_plan, 'FREE'),
-			COALESCE(l.estado, 'ACTIVA')
+			COALESCE(l.estado, 'ACTIVA'),
+			l.fecha_inicio_pro,
+			l.fecha_vencimiento
 		FROM usuarios u
 		INNER JOIN licencias l ON u.id = l.usuario_id
 		WHERE LOWER(u.email) = LOWER($1)
@@ -84,19 +116,25 @@ func Login(c *fiber.Ctx) error {
 	`
 
 	var (
-		usuarioID      string
-		dbPasswordHash string
-		nombreGimnasio string
-		tipoPlan       string
-		estadoLicencia string
+		licenciaID       int64
+		usuarioID        string
+		dbPasswordHash   string
+		nombreGimnasio   string
+		tipoPlan         string
+		estadoLicencia   string
+		fechaInicioPro   sql.NullTime
+		fechaVencimiento sql.NullTime
 	)
 
 	err := database.DB.QueryRow(query, req.Email).Scan(
+		&licenciaID,
 		&usuarioID,
 		&dbPasswordHash,
 		&nombreGimnasio,
 		&tipoPlan,
 		&estadoLicencia,
+		&fechaInicioPro,
+		&fechaVencimiento,
 	)
 
 	if err == sql.ErrNoRows {
@@ -118,12 +156,17 @@ func Login(c *fiber.Ctx) error {
 		})
 	}
 
+	// Evaluar vencimiento automático al vuelo
+	estadoLicencia = evaluarVencimientoLicencia(licenciaID, tipoPlan, estadoLicencia, fechaVencimiento)
+
 	// Retornar los datos requeridos de la licencia
 	return c.Status(fiber.StatusOK).JSON(LoginResponse{
-		UsuarioID:      usuarioID,
-		NombreGimnasio: nombreGimnasio,
-		TipoPlan:       tipoPlan,
-		EstadoLicencia: estadoLicencia,
+		UsuarioID:        usuarioID,
+		NombreGimnasio:   nombreGimnasio,
+		TipoPlan:         tipoPlan,
+		EstadoLicencia:   estadoLicencia,
+		FechaInicioPro:   formatNullTime(fechaInicioPro),
+		FechaVencimiento: formatNullTime(fechaVencimiento),
 	})
 }
 
@@ -251,20 +294,31 @@ func GetLicencia(c *fiber.Ctx) error {
 
 	query := `
 		SELECT 
+			id,
 			usuario_id::text,
 			COALESCE(tipo_plan, 'FREE'),
-			COALESCE(estado, 'ACTIVA')
+			COALESCE(estado, 'ACTIVA'),
+			fecha_inicio_pro,
+			fecha_vencimiento
 		FROM licencias
 		WHERE usuario_id = $1
 		ORDER BY id DESC
 		LIMIT 1;
 	`
 
-	var resp LicenciaResponse
+	var (
+		licenciaID       int64
+		resp             LicenciaResponse
+		fechaInicioPro   sql.NullTime
+		fechaVencimiento sql.NullTime
+	)
 	err := database.DB.QueryRow(query, usuarioIDParam).Scan(
+		&licenciaID,
 		&resp.UsuarioID,
 		&resp.TipoPlan,
 		&resp.EstadoLicencia,
+		&fechaInicioPro,
+		&fechaVencimiento,
 	)
 
 	if err == sql.ErrNoRows {
@@ -283,6 +337,11 @@ func GetLicencia(c *fiber.Ctx) error {
 			"error": "Error interno del servidor",
 		})
 	}
+
+	// Evaluar vencimiento automático al vuelo
+	resp.EstadoLicencia = evaluarVencimientoLicencia(licenciaID, resp.TipoPlan, resp.EstadoLicencia, fechaVencimiento)
+	resp.FechaInicioPro = formatNullTime(fechaInicioPro)
+	resp.FechaVencimiento = formatNullTime(fechaVencimiento)
 
 	return c.Status(fiber.StatusOK).JSON(resp)
 }

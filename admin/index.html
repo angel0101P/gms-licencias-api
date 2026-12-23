@@ -131,16 +131,18 @@
           <table class="min-w-full divide-y divide-slate-800 text-left text-sm">
             <thead class="bg-slate-950/60 text-xs uppercase tracking-wider text-slate-400">
               <tr>
-                <th class="px-5 py-3.5 font-semibold">Gimnasio</th>
-                <th class="px-5 py-3.5 font-semibold">Correo</th>
-                <th class="px-5 py-3.5 font-semibold">Plan</th>
-                <th class="px-5 py-3.5 font-semibold">Estado</th>
-                <th class="px-5 py-3.5 font-semibold text-right">Acciones Rápidas</th>
+                <th class="px-4 py-3.5 font-semibold">Gimnasio</th>
+                <th class="px-4 py-3.5 font-semibold">Correo</th>
+                <th class="px-4 py-3.5 font-semibold">Plan</th>
+                <th class="px-4 py-3.5 font-semibold">Estado</th>
+                <th class="px-4 py-3.5 font-semibold">Inicio PRO</th>
+                <th class="px-4 py-3.5 font-semibold">Vence el</th>
+                <th class="px-4 py-3.5 font-semibold text-right">Acciones Rápidas</th>
               </tr>
             </thead>
             <tbody id="users-tbody" class="divide-y divide-slate-800/80">
               <tr>
-                <td colspan="5" class="px-5 py-10 text-center text-slate-400">Cargando datos...</td>
+                <td colspan="7" class="px-5 py-10 text-center text-slate-400">Cargando datos...</td>
               </tr>
             </tbody>
           </table>
@@ -305,6 +307,38 @@
       return '<span class="inline-flex items-center rounded-full bg-rose-500/20 px-2.5 py-0.5 text-xs font-semibold text-rose-300 ring-1 ring-rose-500/40">SUSPENDIDA</span>';
     }
 
+    function formatDate(isoStr) {
+      if (!isoStr) return '<span class="text-slate-500">—</span>';
+      const d = new Date(isoStr);
+      if (isNaN(d.getTime())) return '<span class="text-slate-500">—</span>';
+      const day = String(d.getDate()).padStart(2, '0');
+      const month = String(d.getMonth() + 1).padStart(2, '0');
+      const year = d.getFullYear();
+      return `${day}/${month}/${year}`;
+    }
+
+    function renderExpirationCell(isoStr, estadoLicencia) {
+      if (!isoStr) return '<span class="text-slate-500">—</span>';
+      const exp = new Date(isoStr);
+      if (isNaN(exp.getTime())) return '<span class="text-slate-500">—</span>';
+
+      const formatted = formatDate(isoStr);
+      const diffMs = exp.getTime() - Date.now();
+      const daysLeft = Math.ceil(diffMs / (1000 * 60 * 60 * 24));
+
+      let badgeHtml = '';
+      if (daysLeft <= 0 || estadoLicencia === 'VENCIDA') {
+        badgeHtml = '<span class="inline-flex items-center rounded-full bg-rose-500/20 px-2 py-0.5 text-[11px] font-semibold text-rose-300 ring-1 ring-rose-500/40">Vencida</span>';
+      } else if (daysLeft < 5) {
+        const label = daysLeft === 1 ? '1 día' : `${daysLeft} días`;
+        badgeHtml = `<span class="inline-flex items-center rounded-full bg-amber-500/20 px-2 py-0.5 text-[11px] font-semibold text-amber-300 ring-1 ring-amber-500/40">${label}</span>`;
+      } else {
+        badgeHtml = `<span class="inline-flex items-center rounded-full bg-emerald-500/20 px-2 py-0.5 text-[11px] font-semibold text-emerald-300 ring-1 ring-emerald-500/40">${daysLeft} días</span>`;
+      }
+
+      return `<div class="flex flex-wrap items-center gap-2"><span class="text-slate-200 whitespace-nowrap">${formatted}</span>${badgeHtml}</div>`;
+    }
+
     function renderTable() {
       const q = searchInput.value.trim().toLowerCase();
       const filtered = allUsers.filter(u =>
@@ -317,7 +351,7 @@
       if (filtered.length === 0) {
         usersTbody.innerHTML = `
           <tr>
-            <td colspan="5" class="px-5 py-10 text-center text-slate-400">
+            <td colspan="7" class="px-5 py-10 text-center text-slate-400">
               No se encontraron gimnasios con ese criterio.
             </td>
           </tr>`;
@@ -325,52 +359,61 @@
       }
 
       usersTbody.innerHTML = filtered.map(u => {
-        const nextPlan = u.tipo_plan === 'PRO' ? 'FREE' : 'PRO';
         const uid = escapeHtml(u.usuario_id);
-        const currentPlan = escapeHtml(u.tipo_plan);
-        const currentEstado = escapeHtml(u.estado_licencia);
-
-        const estadoBtn = (target, label, colorClasses) => {
-          const isActive = u.estado_licencia === target;
-          return `
-            <button
-              type="button"
-              ${isActive ? 'disabled' : ''}
-              onclick="updateLicense('${uid}', '${currentPlan}', '${target}')"
-              class="rounded-md px-2 py-1 text-[11px] font-medium transition ${
-                isActive
-                  ? 'bg-slate-800 text-slate-500 cursor-not-allowed opacity-50'
-                  : colorClasses
-              }"
-            >${label}</button>`;
-        };
+        const isSuspended = u.estado_licencia === 'SUSPENDIDA';
+        const isFreeActive = u.tipo_plan === 'FREE' && u.estado_licencia === 'ACTIVA';
 
         return `
           <tr class="hover:bg-slate-800/40 transition">
-            <td class="px-5 py-3.5">
+            <td class="px-4 py-3.5">
               <div class="font-medium text-white">${escapeHtml(u.nombre_gimnasio || '(Sin nombre)')}</div>
               <div class="text-[11px] font-mono text-slate-500">${uid}</div>
             </td>
-            <td class="px-5 py-3.5 text-slate-300">${escapeHtml(u.email)}</td>
-            <td class="px-5 py-3.5">${planBadge(u.tipo_plan)}</td>
-            <td class="px-5 py-3.5">${estadoBadge(u.estado_licencia)}</td>
-            <td class="px-5 py-3.5">
+            <td class="px-4 py-3.5 text-slate-300">${escapeHtml(u.email)}</td>
+            <td class="px-4 py-3.5">${planBadge(u.tipo_plan)}</td>
+            <td class="px-4 py-3.5">${estadoBadge(u.estado_licencia)}</td>
+            <td class="px-4 py-3.5 text-slate-300 whitespace-nowrap">${formatDate(u.fecha_inicio_pro)}</td>
+            <td class="px-4 py-3.5">${renderExpirationCell(u.fecha_vencimiento, u.estado_licencia)}</td>
+            <td class="px-4 py-3.5">
               <div class="flex flex-wrap items-center justify-end gap-1.5">
                 <button
                   type="button"
-                  onclick="updateLicense('${uid}', '${nextPlan}', '${currentEstado}')"
-                  class="rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
-                    nextPlan === 'PRO'
-                      ? 'bg-indigo-600/20 text-indigo-300 ring-1 ring-indigo-500/40 hover:bg-indigo-600 hover:text-white'
+                  onclick="patchLicense('${uid}', { duracion: '1_mes' }, '+1 Mes PRO aplicado')"
+                  class="rounded-md bg-indigo-600/20 px-2.5 py-1 text-[11px] font-semibold text-indigo-300 ring-1 ring-indigo-500/40 transition hover:bg-indigo-600 hover:text-white"
+                >
+                  +1 Mes
+                </button>
+                <button
+                  type="button"
+                  onclick="patchLicense('${uid}', { duracion: '1_anio' }, '+1 Año PRO aplicado')"
+                  class="rounded-md bg-violet-600/20 px-2.5 py-1 text-[11px] font-semibold text-violet-300 ring-1 ring-violet-500/40 transition hover:bg-violet-600 hover:text-white"
+                >
+                  +1 Año
+                </button>
+                <button
+                  type="button"
+                  ${isSuspended ? 'disabled' : ''}
+                  onclick="patchLicense('${uid}', { estado: 'SUSPENDIDA' }, 'Licencia suspendida')"
+                  class="rounded-md px-2.5 py-1 text-[11px] font-medium transition ${
+                    isSuspended
+                      ? 'bg-slate-800 text-slate-500 cursor-not-allowed opacity-50'
+                      : 'bg-rose-500/15 text-rose-300 ring-1 ring-rose-500/30 hover:bg-rose-600 hover:text-white'
+                  }"
+                >
+                  Suspender
+                </button>
+                <button
+                  type="button"
+                  ${isFreeActive ? 'disabled' : ''}
+                  onclick="patchLicense('${uid}', { tipo_plan: 'FREE', estado: 'ACTIVA' }, 'Plan cambiado a FREE')"
+                  class="rounded-md px-2.5 py-1 text-[11px] font-medium transition ${
+                    isFreeActive
+                      ? 'bg-slate-800 text-slate-500 cursor-not-allowed opacity-50'
                       : 'bg-slate-700/60 text-slate-300 ring-1 ring-slate-600 hover:bg-slate-600 hover:text-white'
                   }"
                 >
-                  Cambiar a ${nextPlan}
+                  FREE
                 </button>
-                <span class="mx-0.5 text-slate-700">|</span>
-                ${estadoBtn('ACTIVA', 'Activa', 'bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30 hover:bg-emerald-600 hover:text-white')}
-                ${estadoBtn('VENCIDA', 'Vencida', 'bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/30 hover:bg-amber-600 hover:text-white')}
-                ${estadoBtn('SUSPENDIDA', 'Suspender', 'bg-rose-500/15 text-rose-300 ring-1 ring-rose-500/30 hover:bg-rose-600 hover:text-white')}
               </div>
             </td>
           </tr>`;
@@ -392,7 +435,7 @@
       }
     }
 
-    window.updateLicense = async function(usuarioId, tipoPlan, estado) {
+    window.patchLicense = async function(usuarioId, payload, successMsg) {
       try {
         const res = await fetch(`/api/v1/admin/licencias/${encodeURIComponent(usuarioId)}`, {
           method: 'PATCH',
@@ -400,7 +443,7 @@
             'Content-Type': 'application/json',
             'X-Admin-Key': getAdminKey()
           },
-          body: JSON.stringify({ tipo_plan: tipoPlan, estado })
+          body: JSON.stringify(payload)
         });
 
         if (res.status === 401) {
@@ -414,7 +457,7 @@
           throw new Error(data.error || 'No se pudo actualizar la licencia');
         }
 
-        showToast(`Licencia actualizada: ${tipoPlan} · ${estado}`);
+        showToast(successMsg || `Licencia actualizada: ${data.tipo_plan} · ${data.estado_licencia}`);
         await loadDashboard();
       } catch (err) {
         showToast(err.message, true);
