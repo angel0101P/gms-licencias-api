@@ -45,6 +45,8 @@ func main() {
 	// 4. Montar grupo de rutas /api/v1
 	v1 := app.Group("/api/v1")
 	v1.Post("/login", controllers.Login)
+	v1.Post("/register", controllers.Register)
+	v1.Get("/licencia/:usuario_id", controllers.GetLicencia)
 
 	// 5. Iniciar el servidor HTTP
 	port := os.Getenv("PORT")
