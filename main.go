@@ -60,6 +60,9 @@ func main() {
 	v1.Get("/licencia/:usuario_id", controllers.GetLicencia)
 	v1.Post("/pagos", controllers.ReportarPago)
 	v1.Get("/pagos/:usuario_id", controllers.GetPagosUsuario)
+	v1.Get("/config/pagos", controllers.GetConfigPagos)
+	v1.Get("/notificaciones/:usuario_id", controllers.GetNotificaciones)
+	v1.Patch("/notificaciones/:id/leer", controllers.MarcarNotificacionLeida)
 
 	// Rutas privadas de administración protegidas por X-Admin-Key
 	adminAPI := v1.Group("/admin", middleware.AdminAuth())
@@ -68,6 +71,11 @@ func main() {
 	adminAPI.Patch("/licencias/:usuario_id", controllers.AdminUpdateLicencia)
 	adminAPI.Get("/pagos", controllers.AdminListPagos)
 	adminAPI.Patch("/pagos/:id", controllers.AdminUpdatePago)
+	adminAPI.Get("/config/pagos", controllers.AdminGetConfigPagos)
+	adminAPI.Put("/config/precios", controllers.AdminUpdatePrecios)
+	adminAPI.Post("/config/metodos", controllers.AdminCreateMetodoPago)
+	adminAPI.Put("/config/metodos/:id", controllers.AdminUpdateMetodoPago)
+	adminAPI.Delete("/config/metodos/:id", controllers.AdminDeleteMetodoPago)
 
 	// 5. Iniciar el servidor HTTP
 	port := os.Getenv("PORT")

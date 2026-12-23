@@ -2,7 +2,9 @@ package controllers
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"strconv"
 	"strings"
@@ -76,6 +78,32 @@ func isValidTipoPlan(plan string) bool {
 
 func isValidEstadoLicencia(estado string) bool {
 	return estado == "ACTIVA" || estado == "VENCIDA" || estado == "SUSPENDIDA"
+}
+
+// formatFechaLegible convierte un puntero RFC3339 a DD/MM/YYYY para mensajes de notificación
+func formatFechaLegible(isoPtr *string) string {
+	if isoPtr == nil || *isoPtr == "" {
+		return "sin fecha"
+	}
+	t, err := time.Parse(time.RFC3339, *isoPtr)
+	if err != nil {
+		return *isoPtr
+	}
+	return t.UTC().Format("02/01/2006")
+}
+
+// crearNotificacion inserta una notificación in-app para un usuario dentro de una transacción SQL.
+// Nota: usuarioID es string (UUID) para coincidir con el tipo real de usuarios.id en Neon.
+func crearNotificacion(tx *sql.Tx, usuarioID string, titulo, mensaje, tipo string) error {
+	tipo = strings.ToUpper(strings.TrimSpace(tipo))
+	if tipo != "EXITO" && tipo != "ALERTA" && tipo != "INFO" {
+		tipo = "INFO"
+	}
+	_, err := tx.Exec(`
+		INSERT INTO notificaciones (usuario_id, titulo, mensaje, tipo)
+		VALUES ($1, $2, $3, $4);
+	`, usuarioID, titulo, mensaje, tipo)
+	return err
 }
 
 // ExtenderLicenciaProTx activa o extiende la licencia PRO más reciente de un usuario dentro de una transacción SQL.
@@ -325,6 +353,17 @@ func AdminUpdateLicencia(c *fiber.Ctx) error {
 			})
 		}
 
+		msg := fmt.Sprintf(
+			"Tu plan PRO ha sido activado/extendido. Nueva fecha de vencimiento: %s.",
+			formatFechaLegible(resp.FechaVencimiento),
+		)
+		if err := crearNotificacion(tx, resp.UsuarioID, "Plan PRO activado", msg, "EXITO"); err != nil {
+			log.Printf("❌ Error al crear notificación de extensión PRO: %v", err)
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+				"error": "Error interno del servidor",
+			})
+		}
+
 		if err := tx.Commit(); err != nil {
 			log.Printf("❌ Error al confirmar transacción en AdminUpdateLicencia: %v", err)
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
@@ -353,6 +392,15 @@ func AdminUpdateLicencia(c *fiber.Ctx) error {
 		})
 	}
 
+	tx, err := database.DB.Begin()
+	if err != nil {
+		log.Printf("❌ Error al iniciar transacción en AdminUpdateLicencia: %v", err)
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Error interno del servidor",
+		})
+	}
+	defer tx.Rollback()
+
 	// Obtener la licencia más reciente actual del usuario
 	var (
 		licenciaID int64
@@ -362,12 +410,13 @@ func AdminUpdateLicencia(c *fiber.Ctx) error {
 		curVenc    sql.NullTime
 	)
 
-	err := database.DB.QueryRow(`
+	err = tx.QueryRow(`
 		SELECT id, COALESCE(tipo_plan, 'FREE'), COALESCE(estado, 'ACTIVA'), fecha_inicio_pro, fecha_vencimiento
 		FROM licencias
 		WHERE usuario_id = $1
 		ORDER BY id DESC
-		LIMIT 1;
+		LIMIT 1
+		FOR UPDATE;
 	`, usuarioIDParam).Scan(&licenciaID, &curPlan, &curEstado, &curInicio, &curVenc)
 
 	if err == sql.ErrNoRows {
@@ -413,7 +462,7 @@ func AdminUpdateLicencia(c *fiber.Ctx) error {
 		savedVenc   sql.NullTime
 	)
 
-	err = database.DB.QueryRow(`
+	err = tx.QueryRow(`
 		UPDATE licencias
 		SET tipo_plan = $1,
 		    estado = $2,
@@ -432,6 +481,28 @@ func AdminUpdateLicencia(c *fiber.Ctx) error {
 
 	if err != nil {
 		log.Printf("❌ Error al actualizar licencia en AdminUpdateLicencia: %v", err)
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Error interno del servidor",
+		})
+	}
+
+	if newEstado == "SUSPENDIDA" && curEstado != "SUSPENDIDA" {
+		if err := crearNotificacion(
+			tx,
+			resp.UsuarioID,
+			"Licencia suspendida",
+			"Tu licencia ha sido suspendida. Si crees que se trata de un error, por favor contacta a soporte.",
+			"ALERTA",
+		); err != nil {
+			log.Printf("❌ Error al crear notificación de suspensión: %v", err)
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+				"error": "Error interno del servidor",
+			})
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		log.Printf("❌ Error al confirmar transacción en AdminUpdateLicencia: %v", err)
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"error": "Error interno del servidor",
 		})
@@ -717,6 +788,19 @@ func AdminUpdatePago(c *fiber.Ctx) error {
 			})
 		}
 
+		if err := crearNotificacion(
+			tx,
+			usuarioID,
+			"Reporte de pago rechazado",
+			"La referencia de tu pago no pudo ser verificada. Por favor revisa los datos del comprobante y vuelve a reportar el pago.",
+			"ALERTA",
+		); err != nil {
+			log.Printf("❌ Error al crear notificación de rechazo en AdminUpdatePago: %v", err)
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+				"error": "Error interno del servidor",
+			})
+		}
+
 		if err := tx.Commit(); err != nil {
 			log.Printf("❌ Error al confirmar rechazo en AdminUpdatePago: %v", err)
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
@@ -760,6 +844,17 @@ func AdminUpdatePago(c *fiber.Ctx) error {
 		})
 	}
 
+	msgAprobado := fmt.Sprintf(
+		"Tu plan PRO ha sido activado/extendido correctamente. Nueva fecha de vencimiento: %s.",
+		formatFechaLegible(licencia.FechaVencimiento),
+	)
+	if err := crearNotificacion(tx, usuarioID, "¡Pago aprobado!", msgAprobado, "EXITO"); err != nil {
+		log.Printf("❌ Error al crear notificación de aprobación en AdminUpdatePago: %v", err)
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Error interno del servidor",
+		})
+	}
+
 	if err := tx.Commit(); err != nil {
 		log.Printf("❌ Error al confirmar aprobación en AdminUpdatePago: %v", err)
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
@@ -771,5 +866,290 @@ func AdminUpdatePago(c *fiber.Ctx) error {
 		"id":       pagoID,
 		"estado":   "APROBADO",
 		"licencia": licencia,
+	})
+}
+
+// UpdatePreciosRequest representa el payload para actualizar precios del plan PRO
+type UpdatePreciosRequest struct {
+	PrecioMensualUSD float64 `json:"precio_mensual_usd"`
+	PrecioAnualUSD   float64 `json:"precio_anual_usd"`
+}
+
+// MetodoPagoRequest representa el payload para crear o editar un método de pago
+type MetodoPagoRequest struct {
+	Codigo         string           `json:"codigo"`
+	Nombre         string           `json:"nombre"`
+	Datos          []DatoMetodoPago `json:"datos"`
+	EtiquetaEmisor string           `json:"etiqueta_emisor"`
+	Activo         *bool            `json:"activo"`
+	Orden          int              `json:"orden"`
+}
+
+// AdminGetConfigPagos devuelve los precios y todos los métodos de pago (activos e inactivos)
+// Endpoint: GET /api/v1/admin/config/pagos
+func AdminGetConfigPagos(c *fiber.Ctx) error {
+	resp, err := fetchConfigPagos(false)
+	if err != nil {
+		log.Printf("❌ Error al consultar configuración de pagos (admin): %v", err)
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Error interno del servidor",
+		})
+	}
+	return c.Status(fiber.StatusOK).JSON(resp)
+}
+
+// AdminUpdatePrecios actualiza precio_mensual_usd y precio_anual_usd
+// Endpoint: PUT /api/v1/admin/config/precios
+func AdminUpdatePrecios(c *fiber.Ctx) error {
+	var req UpdatePreciosRequest
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "El cuerpo de la petición debe ser un JSON válido",
+		})
+	}
+
+	if req.PrecioMensualUSD <= 0 || req.PrecioAnualUSD <= 0 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Los precios mensual y anual deben ser mayores a 0",
+		})
+	}
+
+	_, err := database.DB.Exec(`
+		INSERT INTO configuracion_pagos (id, precio_mensual_usd, precio_anual_usd, actualizado_en)
+		VALUES (1, $1, $2, NOW())
+		ON CONFLICT (id) DO UPDATE
+		SET precio_mensual_usd = EXCLUDED.precio_mensual_usd,
+		    precio_anual_usd = EXCLUDED.precio_anual_usd,
+		    actualizado_en = NOW();
+	`, req.PrecioMensualUSD, req.PrecioAnualUSD)
+	if err != nil {
+		log.Printf("❌ Error al actualizar precios en AdminUpdatePrecios: %v", err)
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Error interno del servidor",
+		})
+	}
+
+	return c.Status(fiber.StatusOK).JSON(fiber.Map{
+		"precio_mensual_usd": req.PrecioMensualUSD,
+		"precio_anual_usd":   req.PrecioAnualUSD,
+	})
+}
+
+// AdminCreateMetodoPago crea un nuevo método de pago
+// Endpoint: POST /api/v1/admin/config/metodos
+func AdminCreateMetodoPago(c *fiber.Ctx) error {
+	var req MetodoPagoRequest
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "El cuerpo de la petición debe ser un JSON válido",
+		})
+	}
+
+	req.Codigo = strings.ToUpper(strings.TrimSpace(req.Codigo))
+	req.Nombre = strings.TrimSpace(req.Nombre)
+	req.EtiquetaEmisor = strings.TrimSpace(req.EtiquetaEmisor)
+	if req.EtiquetaEmisor == "" {
+		req.EtiquetaEmisor = "Datos del emisor"
+	}
+
+	if req.Codigo == "" || req.Nombre == "" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Los campos codigo y nombre son obligatorios",
+		})
+	}
+
+	activo := true
+	if req.Activo != nil {
+		activo = *req.Activo
+	}
+
+	if req.Datos == nil {
+		req.Datos = make([]DatoMetodoPago, 0)
+	}
+	datosJSON, err := json.Marshal(req.Datos)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Formato inválido para datos",
+		})
+	}
+
+	var (
+		created       MetodoPago
+		actualizadoEn sql.NullTime
+	)
+	err = database.DB.QueryRow(`
+		INSERT INTO metodos_pago (codigo, nombre, datos, etiqueta_emisor, activo, orden, actualizado_en)
+		VALUES ($1, $2, $3::jsonb, $4, $5, $6, NOW())
+		RETURNING id, codigo, nombre, etiqueta_emisor, activo, orden, actualizado_en;
+	`, req.Codigo, req.Nombre, string(datosJSON), req.EtiquetaEmisor, activo, req.Orden).Scan(
+		&created.ID,
+		&created.Codigo,
+		&created.Nombre,
+		&created.EtiquetaEmisor,
+		&created.Activo,
+		&created.Orden,
+		&actualizadoEn,
+	)
+	if err != nil {
+		if pqErr, ok := err.(*pq.Error); ok && pqErr.Code == "23505" {
+			return c.Status(fiber.StatusConflict).JSON(fiber.Map{
+				"error": "Ya existe un método de pago con ese código",
+			})
+		}
+		log.Printf("❌ Error al crear método de pago en AdminCreateMetodoPago: %v", err)
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Error interno del servidor",
+		})
+	}
+
+	created.Datos = req.Datos
+	created.ActualizadoEn = formatNullTime(actualizadoEn)
+
+	return c.Status(fiber.StatusCreated).JSON(created)
+}
+
+// AdminUpdateMetodoPago edita nombre, datos JSON, etiqueta_emisor, orden o estado activo de un método de pago
+// Endpoint: PUT /api/v1/admin/config/metodos/:id
+func AdminUpdateMetodoPago(c *fiber.Ctx) error {
+	metodoID, err := strconv.ParseInt(strings.TrimSpace(c.Params("id")), 10, 64)
+	if err != nil || metodoID <= 0 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "ID de método de pago inválido",
+		})
+	}
+
+	var req MetodoPagoRequest
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "El cuerpo de la petición debe ser un JSON válido",
+		})
+	}
+
+	req.Codigo = strings.ToUpper(strings.TrimSpace(req.Codigo))
+	req.Nombre = strings.TrimSpace(req.Nombre)
+	req.EtiquetaEmisor = strings.TrimSpace(req.EtiquetaEmisor)
+
+	if req.Nombre == "" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "El campo nombre es obligatorio",
+		})
+	}
+	if req.EtiquetaEmisor == "" {
+		req.EtiquetaEmisor = "Datos del emisor"
+	}
+
+	activo := true
+	if req.Activo != nil {
+		activo = *req.Activo
+	}
+
+	if req.Datos == nil {
+		req.Datos = make([]DatoMetodoPago, 0)
+	}
+	datosJSON, err := json.Marshal(req.Datos)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Formato inválido para datos",
+		})
+	}
+
+	var (
+		updated       MetodoPago
+		actualizadoEn sql.NullTime
+	)
+
+	if req.Codigo != "" {
+		err = database.DB.QueryRow(`
+			UPDATE metodos_pago
+			SET codigo = $1,
+			    nombre = $2,
+			    datos = $3::jsonb,
+			    etiqueta_emisor = $4,
+			    activo = $5,
+			    orden = $6,
+			    actualizado_en = NOW()
+			WHERE id = $7
+			RETURNING id, codigo, nombre, etiqueta_emisor, activo, orden, actualizado_en;
+		`, req.Codigo, req.Nombre, string(datosJSON), req.EtiquetaEmisor, activo, req.Orden, metodoID).Scan(
+			&updated.ID,
+			&updated.Codigo,
+			&updated.Nombre,
+			&updated.EtiquetaEmisor,
+			&updated.Activo,
+			&updated.Orden,
+			&actualizadoEn,
+		)
+	} else {
+		err = database.DB.QueryRow(`
+			UPDATE metodos_pago
+			SET nombre = $1,
+			    datos = $2::jsonb,
+			    etiqueta_emisor = $3,
+			    activo = $4,
+			    orden = $5,
+			    actualizado_en = NOW()
+			WHERE id = $6
+			RETURNING id, codigo, nombre, etiqueta_emisor, activo, orden, actualizado_en;
+		`, req.Nombre, string(datosJSON), req.EtiquetaEmisor, activo, req.Orden, metodoID).Scan(
+			&updated.ID,
+			&updated.Codigo,
+			&updated.Nombre,
+			&updated.EtiquetaEmisor,
+			&updated.Activo,
+			&updated.Orden,
+			&actualizadoEn,
+		)
+	}
+
+	if err == sql.ErrNoRows {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+			"error": "Método de pago no encontrado",
+		})
+	} else if err != nil {
+		if pqErr, ok := err.(*pq.Error); ok && pqErr.Code == "23505" {
+			return c.Status(fiber.StatusConflict).JSON(fiber.Map{
+				"error": "Ya existe un método de pago con ese código",
+			})
+		}
+		log.Printf("❌ Error al actualizar método de pago en AdminUpdateMetodoPago: %v", err)
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Error interno del servidor",
+		})
+	}
+
+	updated.Datos = req.Datos
+	updated.ActualizadoEn = formatNullTime(actualizadoEn)
+
+	return c.Status(fiber.StatusOK).JSON(updated)
+}
+
+// AdminDeleteMetodoPago elimina un método de pago por ID
+// Endpoint: DELETE /api/v1/admin/config/metodos/:id
+func AdminDeleteMetodoPago(c *fiber.Ctx) error {
+	metodoID, err := strconv.ParseInt(strings.TrimSpace(c.Params("id")), 10, 64)
+	if err != nil || metodoID <= 0 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "ID de método de pago inválido",
+		})
+	}
+
+	res, err := database.DB.Exec(`DELETE FROM metodos_pago WHERE id = $1;`, metodoID)
+	if err != nil {
+		log.Printf("❌ Error al eliminar método de pago en AdminDeleteMetodoPago: %v", err)
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Error interno del servidor",
+		})
+	}
+
+	rowsAffected, _ := res.RowsAffected()
+	if rowsAffected == 0 {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+			"error": "Método de pago no encontrado",
+		})
+	}
+
+	return c.Status(fiber.StatusOK).JSON(fiber.Map{
+		"deleted": true,
+		"id":      metodoID,
 	})
 }
