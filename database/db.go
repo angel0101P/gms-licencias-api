@@ -121,6 +121,24 @@ func runMigrations() {
 	if _, err := DB.Exec(notificacionesMigration); err != nil {
 		log.Printf("⚠️ AVISO: Error al ejecutar migración automática en notificaciones: %v", err)
 	}
+
+	indexesMigration := `
+		CREATE UNIQUE INDEX IF NOT EXISTS idx_pagos_metodo_referencia_activa
+		ON pagos (metodo_pago, referencia)
+		WHERE estado <> 'RECHAZADO';
+
+		CREATE INDEX IF NOT EXISTS idx_licencias_usuario_id_desc
+		ON licencias (usuario_id, id DESC);
+
+		CREATE INDEX IF NOT EXISTS idx_pagos_usuario_creado_desc
+		ON pagos (usuario_id, creado_en DESC, id DESC);
+
+		CREATE INDEX IF NOT EXISTS idx_notificaciones_usuario_leida_creado
+		ON notificaciones (usuario_id, leida, creado_en DESC, id DESC);
+	`
+	if _, err := DB.Exec(indexesMigration); err != nil {
+		log.Printf("⚠️ AVISO: Error al ejecutar migración de índices: %v", err)
+	}
 }
 
 // seedMetodosPagoIfEmpty inserta métodos de pago iniciales de ejemplo si la tabla está vacía

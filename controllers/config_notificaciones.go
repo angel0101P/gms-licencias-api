@@ -132,12 +132,19 @@ func GetConfigPagos(c *fiber.Ctx) error {
 }
 
 // GetNotificaciones devuelve las últimas 20 notificaciones de un usuario (soporta ?no_leidas=true)
-// Endpoint: GET /api/v1/notificaciones/:usuario_id
+// Endpoint: GET /api/v1/notificaciones/:usuario_id (protegido por JWT)
 func GetNotificaciones(c *fiber.Ctx) error {
 	usuarioIDParam := strings.TrimSpace(c.Params("usuario_id"))
 	if usuarioIDParam == "" {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
 			"error": "El parámetro usuario_id es obligatorio",
+		})
+	}
+
+	authUserID, _ := c.Locals("usuario_id").(string)
+	if authUserID != usuarioIDParam {
+		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{
+			"error": "No tienes permiso para acceder a este recurso",
 		})
 	}
 
@@ -199,9 +206,16 @@ func GetNotificaciones(c *fiber.Ctx) error {
 	return c.Status(fiber.StatusOK).JSON(notifs)
 }
 
-// MarcarNotificacionLeida marca una notificación como leída
-// Endpoint: PATCH /api/v1/notificaciones/:id/leer
+// MarcarNotificacionLeida marca una notificación como leída verificando propiedad con token.sub
+// Endpoint: PATCH /api/v1/notificaciones/:id/leer (protegido por JWT)
 func MarcarNotificacionLeida(c *fiber.Ctx) error {
+	authUserID, _ := c.Locals("usuario_id").(string)
+	if authUserID == "" {
+		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{
+			"error": "No autorizado",
+		})
+	}
+
 	notifID, err := strconv.ParseInt(strings.TrimSpace(c.Params("id")), 10, 64)
 	if err != nil || notifID <= 0 {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
@@ -212,8 +226,8 @@ func MarcarNotificacionLeida(c *fiber.Ctx) error {
 	res, err := database.DB.Exec(`
 		UPDATE notificaciones
 		SET leida = true
-		WHERE id = $1;
-	`, notifID)
+		WHERE id = $1 AND usuario_id = $2;
+	`, notifID, authUserID)
 	if err != nil {
 		log.Printf("❌ Error al marcar notificación como leída: %v", err)
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{

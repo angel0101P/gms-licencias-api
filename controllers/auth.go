@@ -3,10 +3,12 @@ package controllers
 import (
 	"database/sql"
 	"log"
+	"net/mail"
 	"strings"
 	"time"
 
 	"esphytechs-api/database"
+	"esphytechs-api/middleware"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/lib/pq"
@@ -19,8 +21,9 @@ type LoginRequest struct {
 	Password string `json:"password"`
 }
 
-// LoginResponse representa la respuesta exitosa con la licencia del cliente
+// LoginResponse representa la respuesta exitosa con la licencia del cliente y su JWT
 type LoginResponse struct {
+	Token            string  `json:"token"`
 	UsuarioID        string  `json:"usuario_id"`
 	NombreGimnasio   string  `json:"nombre_gimnasio"`
 	TipoPlan         string  `json:"tipo_plan"`
@@ -54,15 +57,29 @@ func formatNullTime(nt sql.NullTime) *string {
 	return &formatted
 }
 
+// isValidEmail valida el formato RFC 5322 de un correo electrónico sin nombres embebidos
+func isValidEmail(email string) bool {
+	addr, err := mail.ParseAddress(email)
+	return err == nil && addr.Address == email
+}
+
 // evaluarVencimientoLicencia verifica al vuelo si una licencia PRO activa ya venció.
-// Si venció, actualiza la fila en Neon a 'VENCIDA' y retorna "VENCIDA".
+// Usa un UPDATE condicional para evitar condiciones de carrera con renovaciones concurrentes.
 func evaluarVencimientoLicencia(licenciaID int64, tipoPlan, estado string, fechaVencimiento sql.NullTime) string {
 	if tipoPlan == "PRO" && estado == "ACTIVA" && fechaVencimiento.Valid && fechaVencimiento.Time.UTC().Before(time.Now().UTC()) {
-		if _, err := database.DB.Exec(
-			`UPDATE licencias SET estado = 'VENCIDA', actualizado_en = NOW() WHERE id = $1`,
+		res, err := database.DB.Exec(
+			`UPDATE licencias SET estado = 'VENCIDA', actualizado_en = NOW() WHERE id = $1 AND estado = 'ACTIVA' AND fecha_vencimiento IS NOT NULL AND fecha_vencimiento < NOW()`,
 			licenciaID,
-		); err != nil {
+		)
+		if err != nil {
 			log.Printf("⚠️ Error al actualizar estado a VENCIDA para licencia %d: %v", licenciaID, err)
+			return "VENCIDA"
+		}
+		if rows, err := res.RowsAffected(); err == nil && rows == 0 {
+			var currentEstado string
+			if err := database.DB.QueryRow(`SELECT COALESCE(estado, 'ACTIVA') FROM licencias WHERE id = $1`, licenciaID).Scan(&currentEstado); err == nil {
+				return currentEstado
+			}
 		}
 		return "VENCIDA"
 	}
@@ -87,11 +104,22 @@ func Login(c *fiber.Ctx) error {
 	}
 
 	req.Email = strings.TrimSpace(req.Email)
-	req.Password = strings.TrimSpace(req.Password)
 
 	if req.Email == "" || req.Password == "" {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
 			"error": "El email y la contraseña son obligatorios",
+		})
+	}
+
+	if !isValidEmail(req.Email) {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "El formato del correo electrónico no es válido",
+		})
+	}
+
+	if len([]byte(req.Password)) > 72 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "La contraseña no puede superar los 72 bytes",
 		})
 	}
 
@@ -159,8 +187,17 @@ func Login(c *fiber.Ctx) error {
 	// Evaluar vencimiento automático al vuelo
 	estadoLicencia = evaluarVencimientoLicencia(licenciaID, tipoPlan, estadoLicencia, fechaVencimiento)
 
-	// Retornar los datos requeridos de la licencia
+	token, err := middleware.GenerateUserToken(usuarioID)
+	if err != nil {
+		log.Printf("❌ Error al generar JWT en Login: %v", err)
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Error interno del servidor",
+		})
+	}
+
+	// Retornar los datos requeridos de la licencia junto al JWT
 	return c.Status(fiber.StatusOK).JSON(LoginResponse{
+		Token:            token,
 		UsuarioID:        usuarioID,
 		NombreGimnasio:   nombreGimnasio,
 		TipoPlan:         tipoPlan,
@@ -183,7 +220,6 @@ func Register(c *fiber.Ctx) error {
 
 	req.NombreGimnasio = strings.TrimSpace(req.NombreGimnasio)
 	req.Email = strings.TrimSpace(req.Email)
-	req.Password = strings.TrimSpace(req.Password)
 
 	if req.NombreGimnasio == "" || req.Email == "" || req.Password == "" {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
@@ -191,9 +227,21 @@ func Register(c *fiber.Ctx) error {
 		})
 	}
 
+	if !isValidEmail(req.Email) {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "El formato del correo electrónico no es válido",
+		})
+	}
+
 	if len(req.Password) < 6 {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
 			"error": "La contraseña debe tener al menos 6 caracteres",
+		})
+	}
+
+	if len([]byte(req.Password)) > 72 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "La contraseña no puede superar los 72 bytes",
 		})
 	}
 
@@ -274,7 +322,16 @@ func Register(c *fiber.Ctx) error {
 		})
 	}
 
+	token, err := middleware.GenerateUserToken(usuarioID)
+	if err != nil {
+		log.Printf("❌ Error al generar JWT en Register: %v", err)
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Error interno del servidor",
+		})
+	}
+
 	return c.Status(fiber.StatusCreated).JSON(LoginResponse{
+		Token:          token,
 		UsuarioID:      usuarioID,
 		NombreGimnasio: req.NombreGimnasio,
 		TipoPlan:       tipoPlanDefault,
@@ -289,6 +346,13 @@ func GetLicencia(c *fiber.Ctx) error {
 	if usuarioIDParam == "" {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
 			"error": "El parámetro usuario_id es obligatorio",
+		})
+	}
+
+	authUserID, _ := c.Locals("usuario_id").(string)
+	if authUserID != usuarioIDParam {
+		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{
+			"error": "No tienes permiso para acceder a este recurso",
 		})
 	}
 

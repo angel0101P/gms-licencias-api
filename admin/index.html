@@ -587,26 +587,26 @@
               <div class="flex flex-wrap items-center justify-end gap-1.5">
                 <button
                   type="button"
-                  onclick="patchLicense('${uid}', { duracion: '1_mes' }, '+1 Mes PRO aplicado')"
-                  class="rounded-md bg-indigo-600/20 px-2.5 py-1 text-[11px] font-semibold text-indigo-300 ring-1 ring-indigo-500/40 transition hover:bg-indigo-600 hover:text-white"
+                  onclick="patchLicense(this, '${uid}', { duracion: '1_mes' }, '+1 Mes PRO aplicado')"
+                  class="rounded-md bg-indigo-600/20 px-2.5 py-1 text-[11px] font-semibold text-indigo-300 ring-1 ring-indigo-500/40 transition hover:bg-indigo-600 hover:text-white disabled:opacity-50 disabled:cursor-wait"
                 >
                   +1 Mes
                 </button>
                 <button
                   type="button"
-                  onclick="patchLicense('${uid}', { duracion: '1_anio' }, '+1 Año PRO aplicado')"
-                  class="rounded-md bg-violet-600/20 px-2.5 py-1 text-[11px] font-semibold text-violet-300 ring-1 ring-violet-500/40 transition hover:bg-violet-600 hover:text-white"
+                  onclick="patchLicense(this, '${uid}', { duracion: '1_anio' }, '+1 Año PRO aplicado', '¿Confirmas activar o extender +1 Año PRO para este gimnasio?')"
+                  class="rounded-md bg-violet-600/20 px-2.5 py-1 text-[11px] font-semibold text-violet-300 ring-1 ring-violet-500/40 transition hover:bg-violet-600 hover:text-white disabled:opacity-50 disabled:cursor-wait"
                 >
                   +1 Año
                 </button>
                 <button
                   type="button"
                   ${isSuspended ? 'disabled' : ''}
-                  onclick="patchLicense('${uid}', { estado: 'SUSPENDIDA' }, 'Licencia suspendida')"
+                  onclick="patchLicense(this, '${uid}', { estado: 'SUSPENDIDA' }, 'Licencia suspendida', '¿Confirmas suspender la licencia de este gimnasio?')"
                   class="rounded-md px-2.5 py-1 text-[11px] font-medium transition ${
                     isSuspended
                       ? 'bg-slate-800 text-slate-500 cursor-not-allowed opacity-50'
-                      : 'bg-rose-500/15 text-rose-300 ring-1 ring-rose-500/30 hover:bg-rose-600 hover:text-white'
+                      : 'bg-rose-500/15 text-rose-300 ring-1 ring-rose-500/30 hover:bg-rose-600 hover:text-white disabled:opacity-50 disabled:cursor-wait'
                   }"
                 >
                   Suspender
@@ -614,11 +614,11 @@
                 <button
                   type="button"
                   ${isFreeActive ? 'disabled' : ''}
-                  onclick="patchLicense('${uid}', { tipo_plan: 'FREE', estado: 'ACTIVA' }, 'Plan cambiado a FREE')"
+                  onclick="patchLicense(this, '${uid}', { tipo_plan: 'FREE', estado: 'ACTIVA' }, 'Plan cambiado a FREE')"
                   class="rounded-md px-2.5 py-1 text-[11px] font-medium transition ${
                     isFreeActive
                       ? 'bg-slate-800 text-slate-500 cursor-not-allowed opacity-50'
-                      : 'bg-slate-700/60 text-slate-300 ring-1 ring-slate-600 hover:bg-slate-600 hover:text-white'
+                      : 'bg-slate-700/60 text-slate-300 ring-1 ring-slate-600 hover:bg-slate-600 hover:text-white disabled:opacity-50 disabled:cursor-wait'
                   }"
                 >
                   FREE
@@ -791,7 +791,8 @@
               </button>
               <button
                 type="button"
-                onclick="deleteMetodo(${m.id}, '${escapeHtml(m.nombre)}')"
+                data-delete-metodo-id="${m.id}"
+                data-delete-metodo-nombre="${escapeHtml(m.nombre)}"
                 class="rounded-md bg-rose-500/15 px-2.5 py-1 text-[11px] font-medium text-rose-300 ring-1 ring-rose-500/30 transition hover:bg-rose-600 hover:text-white"
               >
                 Eliminar
@@ -895,6 +896,16 @@
         showToast(err.message, true);
       }
     };
+
+    document.getElementById('metodos-grid').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-delete-metodo-id]');
+      if (!btn) return;
+      const metodoId = Number(btn.dataset.deleteMetodoId);
+      const nombre = btn.dataset.deleteMetodoNombre || '';
+      if (metodoId > 0) {
+        deleteMetodo(metodoId, nombre);
+      }
+    });
 
     window.deleteMetodo = async function(metodoId, nombre) {
       if (!confirm(`¿Eliminar el método de pago "${nombre}"?`)) return;
@@ -1065,15 +1076,15 @@
                 <div class="flex items-center justify-end gap-1.5">
                   <button
                     type="button"
-                    onclick="processPago(${p.id}, 'APROBAR')"
-                    class="rounded-md bg-emerald-600/20 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 ring-1 ring-emerald-500/40 transition hover:bg-emerald-600 hover:text-white"
+                    onclick="processPago(this, ${p.id}, 'APROBAR')"
+                    class="rounded-md bg-emerald-600/20 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 ring-1 ring-emerald-500/40 transition hover:bg-emerald-600 hover:text-white disabled:opacity-50 disabled:cursor-wait"
                   >
                     Aprobar
                   </button>
                   <button
                     type="button"
-                    onclick="processPago(${p.id}, 'RECHAZAR')"
-                    class="rounded-md bg-rose-500/15 px-2.5 py-1 text-[11px] font-semibold text-rose-300 ring-1 ring-rose-500/30 transition hover:bg-rose-600 hover:text-white"
+                    onclick="processPago(this, ${p.id}, 'RECHAZAR')"
+                    class="rounded-md bg-rose-500/15 px-2.5 py-1 text-[11px] font-semibold text-rose-300 ring-1 ring-rose-500/30 transition hover:bg-rose-600 hover:text-white disabled:opacity-50 disabled:cursor-wait"
                   >
                     Rechazar
                   </button>
@@ -1084,7 +1095,14 @@
       }).join('');
     }
 
-    window.processPago = async function(pagoId, accion) {
+    window.processPago = async function(btn, pagoId, accion) {
+      if (accion === 'APROBAR' && !confirm('¿Confirmas aprobar este pago y activar/extender la licencia PRO?')) {
+        return;
+      }
+
+      const rowBtns = btn ? Array.from(btn.parentElement.querySelectorAll('button')) : [];
+      rowBtns.forEach(b => { b.disabled = true; });
+
       try {
         const res = await fetch(`/api/v1/admin/pagos/${encodeURIComponent(pagoId)}`, {
           method: 'PATCH',
@@ -1110,6 +1128,7 @@
         await loadDashboard();
       } catch (err) {
         showToast(err.message, true);
+        rowBtns.forEach(b => { b.disabled = false; });
       }
     };
 
@@ -1133,7 +1152,15 @@
       }
     }
 
-    window.patchLicense = async function(usuarioId, payload, successMsg) {
+    window.patchLicense = async function(btn, usuarioId, payload, successMsg, confirmMsg = null) {
+      if (confirmMsg && !confirm(confirmMsg)) {
+        return;
+      }
+
+      const rowBtns = btn ? Array.from(btn.parentElement.querySelectorAll('button')) : [];
+      const prevDisabled = rowBtns.map(b => b.disabled);
+      rowBtns.forEach(b => { b.disabled = true; });
+
       try {
         const res = await fetch(`/api/v1/admin/licencias/${encodeURIComponent(usuarioId)}`, {
           method: 'PATCH',
@@ -1159,6 +1186,7 @@
         await loadDashboard();
       } catch (err) {
         showToast(err.message, true);
+        rowBtns.forEach((b, idx) => { b.disabled = prevDisabled[idx]; });
       }
     };
 
