@@ -263,6 +263,37 @@
           </form>
         </div>
 
+        <!-- Teléfono de Soporte Técnico -->
+        <div class="rounded-xl border border-slate-800 bg-slate-900 p-6 shadow-lg">
+          <div class="mb-4">
+            <h2 class="text-base font-semibold text-white">Soporte Técnico</h2>
+            <p class="text-xs text-slate-400">Número de WhatsApp que GymManager mostrará en vivo para contactar soporte técnico.</p>
+          </div>
+          <form id="soporte-form" class="grid grid-cols-1 gap-4 sm:grid-cols-3 sm:items-end">
+            <div class="sm:col-span-2">
+              <label for="telefono-soporte-input" class="block text-xs font-medium text-slate-300">
+                Teléfono de Soporte Técnico (WhatsApp, incluir código de país, ej: +584121234567)
+              </label>
+              <input
+                id="telefono-soporte-input"
+                type="tel"
+                maxlength="30"
+                placeholder="+584121234567"
+                class="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+              />
+            </div>
+            <div>
+              <button
+                id="save-soporte-btn"
+                type="submit"
+                class="w-full rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-emerald-500 disabled:opacity-50"
+              >
+                Guardar Teléfono
+              </button>
+            </div>
+          </form>
+        </div>
+
         <!-- Métodos de Pago -->
         <div class="space-y-4">
           <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -411,7 +442,7 @@
     const STORAGE_KEY = 'gms_admin_key';
     let allUsers = [];
     let allPagos = [];
-    let configPagos = { precio_mensual_usd: 15, precio_anual_usd: 150, metodos: [] };
+    let configPagos = { precio_mensual_usd: 15, precio_anual_usd: 150, telefono_soporte: '', metodos: [] };
     let activeTab = 'gimnasios';
 
     const loginView = document.getElementById('login-view');
@@ -719,6 +750,7 @@
     function renderConfigPanel() {
       document.getElementById('precio-mensual-input').value = Number(configPagos.precio_mensual_usd || 0).toFixed(2);
       document.getElementById('precio-anual-input').value = Number(configPagos.precio_anual_usd || 0).toFixed(2);
+      document.getElementById('telefono-soporte-input').value = configPagos.telefono_soporte || '';
 
       const grid = document.getElementById('metodos-grid');
       const metodos = configPagos.metodos || [];
@@ -969,6 +1001,45 @@
       } finally {
         saveBtn.disabled = false;
         saveBtn.textContent = 'Guardar Precios';
+      }
+    });
+
+    document.getElementById('soporte-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const saveBtn = document.getElementById('save-soporte-btn');
+      saveBtn.disabled = true;
+      saveBtn.textContent = 'Guardando...';
+
+      const payload = {
+        telefono_soporte: document.getElementById('telefono-soporte-input').value.trim()
+      };
+
+      try {
+        const res = await fetch('/api/v1/admin/config/soporte', {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Admin-Key': getAdminKey()
+          },
+          body: JSON.stringify(payload)
+        });
+
+        if (res.status === 401) {
+          sessionStorage.removeItem(STORAGE_KEY);
+          showLogin('Sesión expirada. Ingresa la ADMIN_KEY nuevamente.');
+          return;
+        }
+
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || 'No se pudo guardar el teléfono de soporte');
+
+        showToast('Teléfono de soporte actualizado correctamente');
+        await loadDashboard();
+      } catch (err) {
+        showToast(err.message, true);
+      } finally {
+        saveBtn.disabled = false;
+        saveBtn.textContent = 'Guardar Teléfono';
       }
     });
 

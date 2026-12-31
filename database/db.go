@@ -84,6 +84,9 @@ func runMigrations() {
 		INSERT INTO configuracion_pagos (id, precio_mensual_usd, precio_anual_usd)
 		VALUES (1, 15.00, 150.00)
 		ON CONFLICT (id) DO NOTHING;
+
+		ALTER TABLE configuracion_pagos
+		  ADD COLUMN IF NOT EXISTS telefono_soporte TEXT NOT NULL DEFAULT '';
 	`
 	if _, err := DB.Exec(configPagosMigration); err != nil {
 		log.Printf("⚠️ AVISO: Error al ejecutar migración automática en configuracion_pagos: %v", err)

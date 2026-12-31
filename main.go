@@ -118,6 +118,7 @@ func main() {
 	v1.Post("/login", loginLimiter, controllers.Login)
 	v1.Post("/register", registerLimiter, controllers.Register)
 	v1.Get("/config/pagos", controllers.GetConfigPagos)
+	v1.Get("/config/soporte", controllers.GetConfigSoporte)
 
 	// Endpoints de cliente protegidos por JWT (Authorization: Bearer <token>)
 	userAuth := middleware.UserAuth()
@@ -136,6 +137,7 @@ func main() {
 	adminAPI.Patch("/pagos/:id", controllers.AdminUpdatePago)
 	adminAPI.Get("/config/pagos", controllers.AdminGetConfigPagos)
 	adminAPI.Put("/config/precios", controllers.AdminUpdatePrecios)
+	adminAPI.Put("/config/soporte", controllers.AdminUpdateSoporte)
 	adminAPI.Post("/config/metodos", controllers.AdminCreateMetodoPago)
 	adminAPI.Put("/config/metodos/:id", controllers.AdminUpdateMetodoPago)
 	adminAPI.Delete("/config/metodos/:id", controllers.AdminDeleteMetodoPago)

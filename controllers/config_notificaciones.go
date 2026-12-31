@@ -32,10 +32,11 @@ type MetodoPago struct {
 	ActualizadoEn  *string          `json:"actualizado_en,omitempty"`
 }
 
-// ConfigPagosResponse representa la configuración de precios y métodos de pago
+// ConfigPagosResponse representa la configuración de precios, soporte y métodos de pago
 type ConfigPagosResponse struct {
 	PrecioMensualUSD float64      `json:"precio_mensual_usd"`
 	PrecioAnualUSD   float64      `json:"precio_anual_usd"`
+	TelefonoSoporte  string       `json:"telefono_soporte"`
 	Metodos          []MetodoPago `json:"metodos"`
 }
 
@@ -58,10 +59,10 @@ func fetchConfigPagos(onlyActive bool) (*ConfigPagosResponse, error) {
 	}
 
 	err := database.DB.QueryRow(`
-		SELECT precio_mensual_usd, precio_anual_usd
+		SELECT precio_mensual_usd, precio_anual_usd, COALESCE(telefono_soporte, '')
 		FROM configuracion_pagos
 		WHERE id = 1;
-	`).Scan(&resp.PrecioMensualUSD, &resp.PrecioAnualUSD)
+	`).Scan(&resp.PrecioMensualUSD, &resp.PrecioAnualUSD, &resp.TelefonoSoporte)
 	if err != nil && err != sql.ErrNoRows {
 		return nil, err
 	}
@@ -118,7 +119,7 @@ func fetchConfigPagos(onlyActive bool) (*ConfigPagosResponse, error) {
 	return resp, nil
 }
 
-// GetConfigPagos devuelve precios del plan PRO y los métodos de pago activos para el cliente Wails
+// GetConfigPagos devuelve precios del plan PRO, teléfono de soporte y los métodos de pago activos para el cliente Wails
 // Endpoint: GET /api/v1/config/pagos
 func GetConfigPagos(c *fiber.Ctx) error {
 	resp, err := fetchConfigPagos(true)
@@ -129,6 +130,26 @@ func GetConfigPagos(c *fiber.Ctx) error {
 		})
 	}
 	return c.Status(fiber.StatusOK).JSON(resp)
+}
+
+// GetConfigSoporte devuelve el número de teléfono de soporte técnico configurado
+// Endpoint: GET /api/v1/config/soporte
+func GetConfigSoporte(c *fiber.Ctx) error {
+	var telefonoSoporte string
+	err := database.DB.QueryRow(`
+		SELECT COALESCE(telefono_soporte, '')
+		FROM configuracion_pagos
+		WHERE id = 1;
+	`).Scan(&telefonoSoporte)
+	if err != nil && err != sql.ErrNoRows {
+		log.Printf("❌ Error al consultar teléfono de soporte: %v", err)
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Error interno del servidor",
+		})
+	}
+	return c.Status(fiber.StatusOK).JSON(fiber.Map{
+		"telefono_soporte": telefonoSoporte,
+	})
 }
 
 // GetNotificaciones devuelve las últimas 20 notificaciones de un usuario (soporta ?no_leidas=true)

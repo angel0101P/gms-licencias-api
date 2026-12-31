@@ -875,6 +875,11 @@ type UpdatePreciosRequest struct {
 	PrecioAnualUSD   float64 `json:"precio_anual_usd"`
 }
 
+// UpdateSoporteRequest representa el payload para actualizar el teléfono de soporte técnico
+type UpdateSoporteRequest struct {
+	TelefonoSoporte string `json:"telefono_soporte"`
+}
+
 // MetodoPagoRequest representa el payload para crear o editar un método de pago
 type MetodoPagoRequest struct {
 	Codigo         string           `json:"codigo"`
@@ -932,6 +937,42 @@ func AdminUpdatePrecios(c *fiber.Ctx) error {
 	return c.Status(fiber.StatusOK).JSON(fiber.Map{
 		"precio_mensual_usd": req.PrecioMensualUSD,
 		"precio_anual_usd":   req.PrecioAnualUSD,
+	})
+}
+
+// AdminUpdateSoporte actualiza telefono_soporte en configuracion_pagos
+// Endpoint: PUT /api/v1/admin/config/soporte
+func AdminUpdateSoporte(c *fiber.Ctx) error {
+	var req UpdateSoporteRequest
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "El cuerpo de la petición debe ser un JSON válido",
+		})
+	}
+
+	req.TelefonoSoporte = strings.TrimSpace(req.TelefonoSoporte)
+	if len(req.TelefonoSoporte) > 30 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "El teléfono de soporte no puede superar los 30 caracteres",
+		})
+	}
+
+	_, err := database.DB.Exec(`
+		INSERT INTO configuracion_pagos (id, telefono_soporte, actualizado_en)
+		VALUES (1, $1, NOW())
+		ON CONFLICT (id) DO UPDATE
+		SET telefono_soporte = EXCLUDED.telefono_soporte,
+		    actualizado_en = NOW();
+	`, req.TelefonoSoporte)
+	if err != nil {
+		log.Printf("❌ Error al actualizar teléfono de soporte en AdminUpdateSoporte: %v", err)
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Error interno del servidor",
+		})
+	}
+
+	return c.Status(fiber.StatusOK).JSON(fiber.Map{
+		"telefono_soporte": req.TelefonoSoporte,
 	})
 }
 
