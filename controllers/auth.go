@@ -65,6 +65,18 @@ type ResetPasswordRequest struct {
 	NewPassword string `json:"new_password"`
 }
 
+// CambiarCorreoRequest representa la solicitud autenticada para cambiar el correo electrónico
+type CambiarCorreoRequest struct {
+	CurrentPassword string `json:"current_password"`
+	NewEmail        string `json:"new_email"`
+}
+
+// CambiarPasswordRequest representa la solicitud autenticada para cambiar la contraseña
+type CambiarPasswordRequest struct {
+	CurrentPassword string `json:"current_password"`
+	NewPassword     string `json:"new_password"`
+}
+
 // formatNullTime convierte un sql.NullTime a puntero string ISO 8601 (RFC3339) o nil
 func formatNullTime(nt sql.NullTime) *string {
 	if !nt.Valid {
@@ -619,6 +631,213 @@ func ResetPassword(c *fiber.Ctx) error {
 	}
 
 	return c.Status(fiber.StatusOK).JSON(fiber.Map{
+		"message": "Contraseña actualizada correctamente",
+	})
+}
+
+// CambiarCorreo permite al usuario autenticado actualizar su correo electrónico validando su contraseña actual
+// Endpoint: PUT /api/v1/auth/cambiar-correo (protegido por JWT)
+func CambiarCorreo(c *fiber.Ctx) error {
+	authUserID, _ := c.Locals("usuario_id").(string)
+	if authUserID == "" {
+		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{
+			"error": "No autorizado",
+		})
+	}
+
+	var req CambiarCorreoRequest
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "El cuerpo de la petición debe ser un JSON válido",
+		})
+	}
+
+	newEmail := strings.ToLower(strings.TrimSpace(req.NewEmail))
+	if req.CurrentPassword == "" || newEmail == "" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Los campos current_password y new_email son obligatorios",
+		})
+	}
+
+	if !isValidEmail(newEmail) {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "El formato del nuevo correo electrónico no es válido",
+		})
+	}
+
+	if len([]byte(req.CurrentPassword)) > 72 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "La contraseña actual no puede superar los 72 bytes",
+		})
+	}
+
+	var (
+		dbPasswordHash string
+		nombreGimnasio string
+	)
+	err := database.DB.QueryRow(`
+		SELECT password_hash, COALESCE(nombre_gimnasio, '')
+		FROM usuarios
+		WHERE id = $1
+		LIMIT 1;
+	`, authUserID).Scan(&dbPasswordHash, &nombreGimnasio)
+	if err == sql.ErrNoRows {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+			"error": "Usuario no encontrado",
+		})
+	} else if err != nil {
+		log.Printf("❌ Error al consultar usuario en CambiarCorreo: %v", err)
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Error interno del servidor",
+		})
+	}
+
+	if !verifyPassword(dbPasswordHash, req.CurrentPassword) {
+		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{
+			"error": "La contraseña actual es incorrecta",
+		})
+	}
+
+	var exists bool
+	if err := database.DB.QueryRow(`
+		SELECT EXISTS(SELECT 1 FROM usuarios WHERE LOWER(email) = LOWER($1) AND id <> $2);
+	`, newEmail, authUserID).Scan(&exists); err != nil {
+		log.Printf("❌ Error al verificar duplicado de correo en CambiarCorreo: %v", err)
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Error interno del servidor",
+		})
+	}
+	if exists {
+		return c.Status(fiber.StatusConflict).JSON(fiber.Map{
+			"error": "Este correo ya está registrado por otro usuario",
+		})
+	}
+
+	if _, err := database.DB.Exec(`
+		UPDATE usuarios
+		SET email = $1,
+		    reset_code = NULL,
+		    reset_code_expires_at = NULL
+		WHERE id = $2;
+	`, newEmail, authUserID); err != nil {
+		if pqErr, ok := err.(*pq.Error); ok && pqErr.Code == "23505" {
+			return c.Status(fiber.StatusConflict).JSON(fiber.Map{
+				"error": "Este correo ya está registrado por otro usuario",
+			})
+		}
+		log.Printf("❌ Error al actualizar correo en CambiarCorreo: %v", err)
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Error interno del servidor",
+		})
+	}
+
+	newToken, err := middleware.GenerateUserToken(authUserID)
+	if err != nil {
+		log.Printf("❌ Error al generar JWT en CambiarCorreo: %v", err)
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Error interno del servidor",
+		})
+	}
+
+	return c.Status(fiber.StatusOK).JSON(fiber.Map{
+		"token":           newToken,
+		"usuario_id":      authUserID,
+		"email":           newEmail,
+		"nombre_gimnasio": nombreGimnasio,
+		"message":         "Correo electrónico actualizado correctamente",
+	})
+}
+
+// CambiarPassword permite al usuario autenticado cambiar su contraseña validando la contraseña actual
+// Endpoint: PUT /api/v1/auth/cambiar-password (protegido por JWT)
+func CambiarPassword(c *fiber.Ctx) error {
+	authUserID, _ := c.Locals("usuario_id").(string)
+	if authUserID == "" {
+		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{
+			"error": "No autorizado",
+		})
+	}
+
+	var req CambiarPasswordRequest
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "El cuerpo de la petición debe ser un JSON válido",
+		})
+	}
+
+	if req.CurrentPassword == "" || req.NewPassword == "" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Los campos current_password y new_password son obligatorios",
+		})
+	}
+
+	if len(req.NewPassword) < 6 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "La nueva contraseña debe tener al menos 6 caracteres",
+		})
+	}
+
+	if len([]byte(req.CurrentPassword)) > 72 || len([]byte(req.NewPassword)) > 72 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "La contraseña no puede superar los 72 bytes",
+		})
+	}
+
+	var dbPasswordHash string
+	err := database.DB.QueryRow(`
+		SELECT password_hash
+		FROM usuarios
+		WHERE id = $1
+		LIMIT 1;
+	`, authUserID).Scan(&dbPasswordHash)
+	if err == sql.ErrNoRows {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+			"error": "Usuario no encontrado",
+		})
+	} else if err != nil {
+		log.Printf("❌ Error al consultar usuario en CambiarPassword: %v", err)
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Error interno del servidor",
+		})
+	}
+
+	if !verifyPassword(dbPasswordHash, req.CurrentPassword) {
+		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{
+			"error": "La contraseña actual es incorrecta",
+		})
+	}
+
+	newHash, err := bcrypt.GenerateFromPassword([]byte(req.NewPassword), bcrypt.DefaultCost)
+	if err != nil {
+		log.Printf("❌ Error al hashear nueva contraseña en CambiarPassword: %v", err)
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Error interno del servidor",
+		})
+	}
+
+	if _, err := database.DB.Exec(`
+		UPDATE usuarios
+		SET password_hash = $1,
+		    reset_code = NULL,
+		    reset_code_expires_at = NULL
+		WHERE id = $2;
+	`, string(newHash), authUserID); err != nil {
+		log.Printf("❌ Error al actualizar contraseña en CambiarPassword: %v", err)
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Error interno del servidor",
+		})
+	}
+
+	newToken, err := middleware.GenerateUserToken(authUserID)
+	if err != nil {
+		log.Printf("❌ Error al generar JWT en CambiarPassword: %v", err)
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Error interno del servidor",
+		})
+	}
+
+	return c.Status(fiber.StatusOK).JSON(fiber.Map{
+		"token":   newToken,
 		"message": "Contraseña actualizada correctamente",
 	})
 }

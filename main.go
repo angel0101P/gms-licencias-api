@@ -139,6 +139,8 @@ func main() {
 
 	// Endpoints de cliente protegidos por JWT (Authorization: Bearer <token>)
 	userAuth := middleware.UserAuth()
+	v1.Put("/auth/cambiar-correo", resetLimiter, userAuth, controllers.CambiarCorreo)
+	v1.Put("/auth/cambiar-password", resetLimiter, userAuth, controllers.CambiarPassword)
 	v1.Get("/licencia/:usuario_id", userAuth, controllers.GetLicencia)
 	v1.Post("/pagos", pagosLimiter, userAuth, controllers.ReportarPago)
 	v1.Get("/pagos/:usuario_id", userAuth, controllers.GetPagosUsuario)
