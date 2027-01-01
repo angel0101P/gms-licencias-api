@@ -100,6 +100,16 @@ func main() {
 		Expiration:   1 * time.Minute,
 		LimitReached: rateLimitHandler,
 	})
+	forgotLimiter := limiter.New(limiter.Config{
+		Max:          5,
+		Expiration:   1 * time.Minute,
+		LimitReached: rateLimitHandler,
+	})
+	resetLimiter := limiter.New(limiter.Config{
+		Max:          10,
+		Expiration:   1 * time.Minute,
+		LimitReached: rateLimitHandler,
+	})
 	pagosLimiter := limiter.New(limiter.Config{
 		Max:          10,
 		Expiration:   1 * time.Minute,
@@ -111,12 +121,19 @@ func main() {
 		LimitReached: rateLimitHandler,
 	})
 
+	// Rutas públicas de recuperación de contraseña (/api/auth/*)
+	authAPI := app.Group("/api/auth")
+	authAPI.Post("/forgot-password", forgotLimiter, controllers.ForgotPassword)
+	authAPI.Post("/reset-password", resetLimiter, controllers.ResetPassword)
+
 	// 4. Montar grupo de rutas /api/v1
 	v1 := app.Group("/api/v1")
 
 	// Endpoints públicos
 	v1.Post("/login", loginLimiter, controllers.Login)
 	v1.Post("/register", registerLimiter, controllers.Register)
+	v1.Post("/forgot-password", forgotLimiter, controllers.ForgotPassword)
+	v1.Post("/reset-password", resetLimiter, controllers.ResetPassword)
 	v1.Get("/config/pagos", controllers.GetConfigPagos)
 	v1.Get("/config/soporte", controllers.GetConfigSoporte)
 
@@ -132,6 +149,7 @@ func main() {
 	adminAPI := v1.Group("/admin", adminLimiter, middleware.AdminAuth())
 	adminAPI.Get("/usuarios", controllers.AdminListUsuarios)
 	adminAPI.Post("/usuarios", controllers.AdminCreateUsuario)
+	adminAPI.Patch("/usuarios/:usuario_id/password", controllers.AdminResetPassword)
 	adminAPI.Patch("/licencias/:usuario_id", controllers.AdminUpdateLicencia)
 	adminAPI.Get("/pagos", controllers.AdminListPagos)
 	adminAPI.Patch("/pagos/:id", controllers.AdminUpdatePago)

@@ -11,7 +11,10 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 )
 
-const userTokenTTL = 30 * 24 * time.Hour
+const (
+	userTokenTTL          = 90 * 24 * time.Hour
+	slidingRenewThreshold = 30 * 24 * time.Hour
+)
 
 // ValidateJWTSecret verifica al arranque que JWT_SECRET esté configurada
 func ValidateJWTSecret() {
@@ -87,6 +90,29 @@ func UserAuth() fiber.Handler {
 		}
 
 		c.Locals("usuario_id", claims.Subject)
+		if claims.ExpiresAt != nil {
+			c.Locals("token_expires_at", claims.ExpiresAt.Time)
+		}
 		return c.Next()
 	}
+}
+
+// MaybeRenewUserToken verifica si al JWT actual le quedan menos de 30 días para vencer.
+// En ese caso emite un nuevo token válido por 90 días (sliding session); si no, retorna "".
+func MaybeRenewUserToken(c *fiber.Ctx) string {
+	usuarioID, _ := c.Locals("usuario_id").(string)
+	exp, ok := c.Locals("token_expires_at").(time.Time)
+	if usuarioID == "" || !ok {
+		return ""
+	}
+	if time.Until(exp) < slidingRenewThreshold {
+		newToken, err := GenerateUserToken(usuarioID)
+		if err != nil {
+			log.Printf("⚠️ Error al renovar JWT en sliding session para %s: %v", usuarioID, err)
+			return ""
+		}
+		c.Set("X-Renewed-Token", newToken)
+		return newToken
+	}
+	return ""
 }

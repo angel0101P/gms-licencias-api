@@ -46,6 +46,15 @@ func ConnectDB() {
 
 // runMigrations ejecuta migraciones idempotentes necesarias al arrancar la API
 func runMigrations() {
+	usuariosMigration := `
+		ALTER TABLE usuarios
+		  ADD COLUMN IF NOT EXISTS reset_code TEXT,
+		  ADD COLUMN IF NOT EXISTS reset_code_expires_at TIMESTAMP WITH TIME ZONE;
+	`
+	if _, err := DB.Exec(usuariosMigration); err != nil {
+		log.Printf("⚠️ AVISO: Error al ejecutar migración automática en usuarios: %v", err)
+	}
+
 	licenciasMigration := `
 		ALTER TABLE licencias
 		  ADD COLUMN IF NOT EXISTS fecha_inicio_pro TIMESTAMP WITH TIME ZONE,

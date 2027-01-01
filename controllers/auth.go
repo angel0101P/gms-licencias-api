@@ -1,14 +1,18 @@
 package controllers
 
 import (
+	"crypto/rand"
 	"database/sql"
+	"fmt"
 	"log"
+	"math/big"
 	"net/mail"
 	"strings"
 	"time"
 
 	"esphytechs-api/database"
 	"esphytechs-api/middleware"
+	"esphytechs-api/services"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/lib/pq"
@@ -41,11 +45,24 @@ type RegisterRequest struct {
 
 // LicenciaResponse representa la respuesta al consultar el estado de licencia de un usuario
 type LicenciaResponse struct {
+	Token            string  `json:"token,omitempty"`
 	UsuarioID        string  `json:"usuario_id"`
 	TipoPlan         string  `json:"tipo_plan"`
 	EstadoLicencia   string  `json:"estado_licencia"`
 	FechaInicioPro   *string `json:"fecha_inicio_pro"`
 	FechaVencimiento *string `json:"fecha_vencimiento"`
+}
+
+// ForgotPasswordRequest representa la solicitud de código OTP por correo
+type ForgotPasswordRequest struct {
+	Email string `json:"email"`
+}
+
+// ResetPasswordRequest representa la solicitud de cambio de contraseña mediante OTP
+type ResetPasswordRequest struct {
+	Email       string `json:"email"`
+	Code        string `json:"code"`
+	NewPassword string `json:"new_password"`
 }
 
 // formatNullTime convierte un sql.NullTime a puntero string ISO 8601 (RFC3339) o nil
@@ -407,5 +424,201 @@ func GetLicencia(c *fiber.Ctx) error {
 	resp.FechaInicioPro = formatNullTime(fechaInicioPro)
 	resp.FechaVencimiento = formatNullTime(fechaVencimiento)
 
+	// Sliding session: si al JWT le quedan menos de 30 días, emitir un token renovado por 90 días
+	if renewedToken := middleware.MaybeRenewUserToken(c); renewedToken != "" {
+		resp.Token = renewedToken
+	}
+
 	return c.Status(fiber.StatusOK).JSON(resp)
+}
+
+func generateOTPCode() (string, error) {
+	n, err := rand.Int(rand.Reader, big.NewInt(1000000))
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%06d", n.Int64()), nil
+}
+
+// ForgotPassword genera un código OTP de 6 dígitos válido por 15 minutos, lo guarda hasheado y lo envía por SMTP.
+// Siempre responde 200 OK genérico para no filtrar si un correo existe.
+// Endpoints: POST /api/auth/forgot-password y POST /api/v1/forgot-password
+func ForgotPassword(c *fiber.Ctx) error {
+	var req ForgotPasswordRequest
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "El cuerpo de la petición debe ser un JSON válido",
+		})
+	}
+
+	req.Email = strings.TrimSpace(req.Email)
+	if req.Email == "" || !isValidEmail(req.Email) {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Debes proporcionar un correo electrónico válido",
+		})
+	}
+
+	genericResp := fiber.Map{
+		"message": "Si el correo está registrado, recibirás un código de recuperación en breve.",
+	}
+
+	var (
+		usuarioID      string
+		userEmail      string
+		nombreGimnasio string
+	)
+	err := database.DB.QueryRow(`
+		SELECT id::text, email, COALESCE(nombre_gimnasio, '')
+		FROM usuarios
+		WHERE LOWER(email) = LOWER($1)
+		LIMIT 1;
+	`, req.Email).Scan(&usuarioID, &userEmail, &nombreGimnasio)
+
+	if err == sql.ErrNoRows {
+		// No revelar que el correo no existe
+		return c.Status(fiber.StatusOK).JSON(genericResp)
+	} else if err != nil {
+		log.Printf("❌ Error al consultar usuario en ForgotPassword: %v", err)
+		return c.Status(fiber.StatusOK).JSON(genericResp)
+	}
+
+	code, err := generateOTPCode()
+	if err != nil {
+		log.Printf("❌ Error al generar código OTP en ForgotPassword: %v", err)
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Error interno del servidor",
+		})
+	}
+
+	codeHash, err := bcrypt.GenerateFromPassword([]byte(code), bcrypt.DefaultCost)
+	if err != nil {
+		log.Printf("❌ Error al hashear código OTP en ForgotPassword: %v", err)
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Error interno del servidor",
+		})
+	}
+
+	expiresAt := time.Now().UTC().Add(15 * time.Minute)
+	if _, err := database.DB.Exec(`
+		UPDATE usuarios
+		SET reset_code = $1,
+		    reset_code_expires_at = $2
+		WHERE id = $3;
+	`, string(codeHash), expiresAt, usuarioID); err != nil {
+		log.Printf("❌ Error al guardar código OTP en ForgotPassword: %v", err)
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Error interno del servidor",
+		})
+	}
+
+	if err := services.SendResetCodeEmail(userEmail, nombreGimnasio, code); err != nil {
+		log.Printf("⚠️ Error al enviar correo OTP a %s: %v", userEmail, err)
+	}
+
+	return c.Status(fiber.StatusOK).JSON(genericResp)
+}
+
+// ResetPassword valida el código OTP y su expiración, actualiza la contraseña y limpia el código.
+// Endpoints: POST /api/auth/reset-password y POST /api/v1/reset-password
+func ResetPassword(c *fiber.Ctx) error {
+	var req ResetPasswordRequest
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "El cuerpo de la petición debe ser un JSON válido",
+		})
+	}
+
+	req.Email = strings.TrimSpace(req.Email)
+	req.Code = strings.TrimSpace(req.Code)
+
+	if req.Email == "" || req.Code == "" || req.NewPassword == "" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Los campos email, code y new_password son obligatorios",
+		})
+	}
+
+	if !isValidEmail(req.Email) {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "El formato del correo electrónico no es válido",
+		})
+	}
+
+	if len(req.Code) != 6 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Código inválido o expirado",
+		})
+	}
+
+	if len(req.NewPassword) < 6 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "La nueva contraseña debe tener al menos 6 caracteres",
+		})
+	}
+
+	if len([]byte(req.NewPassword)) > 72 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "La contraseña no puede superar los 72 bytes",
+		})
+	}
+
+	var (
+		usuarioID string
+		resetCode sql.NullString
+		expiresAt sql.NullTime
+	)
+
+	err := database.DB.QueryRow(`
+		SELECT id::text, reset_code, reset_code_expires_at
+		FROM usuarios
+		WHERE LOWER(email) = LOWER($1)
+		LIMIT 1;
+	`, req.Email).Scan(&usuarioID, &resetCode, &expiresAt)
+
+	if err == sql.ErrNoRows {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Código inválido o expirado",
+		})
+	} else if err != nil {
+		log.Printf("❌ Error al consultar usuario en ResetPassword: %v", err)
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Error interno del servidor",
+		})
+	}
+
+	if !resetCode.Valid || resetCode.String == "" || !expiresAt.Valid || time.Now().UTC().After(expiresAt.Time.UTC()) {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Código inválido o expirado",
+		})
+	}
+
+	if err := bcrypt.CompareHashAndPassword([]byte(resetCode.String), []byte(req.Code)); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Código inválido o expirado",
+		})
+	}
+
+	newHash, err := bcrypt.GenerateFromPassword([]byte(req.NewPassword), bcrypt.DefaultCost)
+	if err != nil {
+		log.Printf("❌ Error al hashear nueva contraseña en ResetPassword: %v", err)
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Error interno del servidor",
+		})
+	}
+
+	if _, err := database.DB.Exec(`
+		UPDATE usuarios
+		SET password_hash = $1,
+		    reset_code = NULL,
+		    reset_code_expires_at = NULL
+		WHERE id = $2;
+	`, string(newHash), usuarioID); err != nil {
+		log.Printf("❌ Error al actualizar contraseña en ResetPassword: %v", err)
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Error interno del servidor",
+		})
+	}
+
+	return c.Status(fiber.StatusOK).JSON(fiber.Map{
+		"message": "Contraseña actualizada correctamente",
+	})
 }

@@ -642,6 +642,80 @@ func AdminCreateUsuario(c *fiber.Ctx) error {
 	})
 }
 
+// AdminResetPasswordRequest representa el payload para cambiar la contraseña de un usuario desde /admin
+type AdminResetPasswordRequest struct {
+	NewPassword string `json:"new_password"`
+}
+
+// AdminResetPassword permite al administrador asignar una nueva contraseña temporal a un usuario
+// Endpoint: PATCH /api/v1/admin/usuarios/:usuario_id/password
+func AdminResetPassword(c *fiber.Ctx) error {
+	usuarioIDParam := strings.TrimSpace(c.Params("usuario_id"))
+	if usuarioIDParam == "" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "El parámetro usuario_id es obligatorio",
+		})
+	}
+
+	var req AdminResetPasswordRequest
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "El cuerpo de la petición debe ser un JSON válido",
+		})
+	}
+
+	if len(req.NewPassword) < 6 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "La nueva contraseña debe tener al menos 6 caracteres",
+		})
+	}
+
+	if len([]byte(req.NewPassword)) > 72 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "La contraseña no puede superar los 72 bytes",
+		})
+	}
+
+	newHash, err := bcrypt.GenerateFromPassword([]byte(req.NewPassword), bcrypt.DefaultCost)
+	if err != nil {
+		log.Printf("❌ Error al hashear nueva contraseña en AdminResetPassword: %v", err)
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Error interno del servidor",
+		})
+	}
+
+	res, err := database.DB.Exec(`
+		UPDATE usuarios
+		SET password_hash = $1,
+		    reset_code = NULL,
+		    reset_code_expires_at = NULL
+		WHERE id = $2;
+	`, string(newHash), usuarioIDParam)
+	if err != nil {
+		if pqErr, ok := err.(*pq.Error); ok && pqErr.Code == "22P02" {
+			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+				"error": "Usuario no encontrado",
+			})
+		}
+		log.Printf("❌ Error al actualizar contraseña en AdminResetPassword: %v", err)
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Error interno del servidor",
+		})
+	}
+
+	rowsAffected, _ := res.RowsAffected()
+	if rowsAffected == 0 {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+			"error": "Usuario no encontrado",
+		})
+	}
+
+	return c.Status(fiber.StatusOK).JSON(fiber.Map{
+		"usuario_id": usuarioIDParam,
+		"message":    "Contraseña actualizada correctamente",
+	})
+}
+
 // AdminListPagos lista todos los pagos con datos del gimnasio, mostrando PENDIENTE primero y luego por creado_en DESC
 // Endpoint: GET /api/v1/admin/pagos
 func AdminListPagos(c *fiber.Ctx) error {
